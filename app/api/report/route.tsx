@@ -71,6 +71,7 @@ export async function GET(req: Request) {
   // Door de app al vertaald: "1 pont|2 uitzichten", "5 ontdekkingen", "Langer dan normaal".
   const chips = (q.get("c") ?? "").split("|").filter(Boolean).slice(0, 6).map((c) => c.slice(0, 40));
   const hero = (q.get("hh") ?? "").slice(0, 40);
+  const story = (q.get("s") ?? "").slice(0, 160);
   const extraLabel = (q.get("hs") ?? "").slice(0, 40) || T.extra;
 
   const stat = (label: string, value: string) => (
@@ -138,6 +139,8 @@ export async function GET(req: Request) {
             {hero ? `${extraLabel}: +${duration(extra, T.hu)}` : T.extra}
           </div>
         </div>
+
+        {story ? <div style={{ display: "flex", fontSize: 34, lineHeight: 1.3, color: "#ffffff", marginTop: 36 }}>{story}</div> : null}
 
         {chips.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 40 }}>
