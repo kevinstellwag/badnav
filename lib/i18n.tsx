@@ -52,6 +52,8 @@ export interface Messages {
     highlights: string;
     stops: string;
     noHighlights: string;
+    /** "62% langs water en groen" */
+    scenicShare: (pct: number) => string;
     count: (kind: StopKind, n: number) => string;
     share: string;
     shareText: (from: string, to: string, highlights: string, time: string, normal: string, link: string) => string;
@@ -239,10 +241,14 @@ const nl: Messages = {
     highlights: "Wat je tegenkomt",
     stops: "Je stops",
     noHighlights: "Een rustige binnendoorweg zonder poespas.",
+    scenicShare: (pct) => `${pct}% langs water en groen`,
     count: (kind, n) => {
       const w: Record<StopKind, [string, string]> = {
         ferry: ["pont", "ponten"],
         view: ["uitzicht", "uitzichten"],
+        water: ["stuk langs het water", "stukken langs het water"],
+        nature: ["natuurgebied", "natuurgebieden"],
+        scenic: ["mooie weg", "mooie wegen"],
         roundabout: ["rotonde", "rotondes"],
         street: ["rare straatnaam", "rare straatnamen"],
         narrow: ["smalle weg", "smalle wegen"],
@@ -299,6 +305,9 @@ const nl: Messages = {
   kinds: {
     ferry: "Pont",
     view: "Uitzicht",
+    water: "Water",
+    nature: "Natuur",
+    scenic: "Mooie weg",
     roundabout: "Rotondes",
     street: "Straatnaam",
     narrow: "Smalle weg",
@@ -489,10 +498,14 @@ const en: Messages = {
     highlights: "What you'll see",
     stops: "Your stops",
     noHighlights: "A quiet back road, no fuss.",
+    scenicShare: (pct) => `${pct}% along water and greenery`,
     count: (kind, n) => {
       const w: Record<StopKind, [string, string]> = {
         ferry: ["ferry", "ferries"],
         view: ["viewpoint", "viewpoints"],
+        water: ["waterside stretch", "waterside stretches"],
+        nature: ["nature area", "nature areas"],
+        scenic: ["scenic road", "scenic roads"],
         roundabout: ["roundabout", "roundabouts"],
         street: ["odd street name", "odd street names"],
         narrow: ["narrow road", "narrow roads"],
@@ -549,6 +562,9 @@ const en: Messages = {
   kinds: {
     ferry: "Ferry",
     view: "Viewpoint",
+    water: "Water",
+    nature: "Nature",
+    scenic: "Scenic road",
     roundabout: "Roundabouts",
     street: "Street name",
     narrow: "Narrow road",
