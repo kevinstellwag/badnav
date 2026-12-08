@@ -1,5 +1,6 @@
 "use client";
 
+import { buildStory } from "@/lib/story";
 import {
   ArrowUp,
   ArrowUpLeft,
@@ -193,6 +194,8 @@ export default function NavigationView({
     const discoveries = report.seen.length;
     if (discoveries) q.set("hh", t.via.seenCount(discoveries));
     q.set("hs", t.more.report.extra);
+    const story = buildStory(report.seen, locale, 3);
+    if (story) q.set("s", story.slice(0, 160));
     return `/api/report?${q}`;
   }, [report, locale, units, t]);
 
@@ -236,6 +239,7 @@ export default function NavigationView({
 
           {report && report.seen.length > 0 && (
             <div className="mt-4">
+              <p className="mb-3 text-[15px] font-medium leading-snug">{buildStory(report.seen, locale)}</p>
               <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-400">
                 {t.via.seen} · {t.via.seenCount(report.seen.length)}
               </p>
