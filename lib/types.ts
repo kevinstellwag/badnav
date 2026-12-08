@@ -134,6 +134,8 @@ export interface Plan {
   sights: Sight[];
   /** "Via uitzichtpunt X, de pont over de Y en door Z." */
   story: string;
+  /** Actuele files en afsluitingen (alleen Nederland, anders null). */
+  traffic?: TrafficInfo | null;
   /** Aandeel van de route langs water of groen (0..1). */
   scenicShare: number;
   /** Stukken route langs water of groen, voor de kaart. */
@@ -240,4 +242,48 @@ export interface TripReport {
   endedAt: number;
   /** Wat je onderweg echt tegenkwam (stops en plekken waar je langsreed). */
   seen: { kind: StopKind; name: string; near?: string }[];
+}
+
+/* ------------------------------------------------------------------ Verkeer */
+
+export type TrafficKind = "jam" | "slow" | "accident" | "closure" | "roadworks" | "hazard";
+
+/** Een melding uit NDW (alleen Nederland). */
+export interface TrafficEvent {
+  id: string;
+  kind: TrafficKind;
+  /** Eerste punt van de melding. */
+  point: LngLat;
+  /** Het traject, bij files meestal aanwezig. */
+  line?: LngLat[];
+  /** Wegnummer of -naam, bijv. "A12". */
+  road?: string;
+  /** meters */
+  length?: number;
+  /** seconden vertraging volgens de bron */
+  delay?: number;
+}
+
+/** Een melding die op een route ligt. */
+export interface TrafficHit {
+  id: string;
+  kind: TrafficKind;
+  road?: string;
+  /** meters vanaf het begin van de route */
+  along: number;
+  /** meters route die erdoor geraakt worden */
+  length: number;
+  /** geschatte vertraging in seconden */
+  delay: number;
+  point: LngLat;
+}
+
+export interface TrafficInfo {
+  events: TrafficEvent[];
+  fastest: TrafficHit[];
+  via: TrafficHit[];
+  /** seconden */
+  fastestDelay: number;
+  viaDelay: number;
+  updatedAt: number;
 }

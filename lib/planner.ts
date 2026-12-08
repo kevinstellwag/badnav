@@ -2,6 +2,7 @@ import { along, atDistance, clamp, cumulative, destination, haversine, nearestOn
 import { MESSAGES } from "./i18n";
 import { makeScorer, routeScenery, type Scorer } from "./interest";
 import { buildStory, type StoryItem } from "./story";
+import { fetchTraffic, hitsOnRoute, totalDelay, trafficInfo } from "./traffic";
 import { detourName, fallbackName, loopName, penaltyName, reasonFor } from "./quips";
 import { regionConfig, regionFromCoord, type RegionConfig } from "./region";
 import {
@@ -212,10 +213,16 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
   onStage?.("fastest");
   const fastest = await fetchRoute([start.coord, end.coord], [], signal);
   const line = fastest.geometry.coordinates;
+  // Files en afsluitingen (NDW, alleen Nederland): tegelijk met de rest ophalen.
+  const trafficP = fetchTraffic(line, signal, Math.min(15000, fastest.distance * 0.25 + 2000));
 
   if (difficulty === "normal") {
     const route = exclude.length ? await fetchRoute([start.coord, end.coord], exclude, signal) : fastest;
-    return { start, end, fastest, worst: route, stops: [], waypoints: [], difficulty, notes: [], sights: [], story: "", scenicShare: 0, scenic: [] };
+    const feed = await trafficP;
+    return {
+      start, end, fastest, worst: route, stops: [], waypoints: [], difficulty, notes: [], sights: [], story: "", scenicShare: 0, scenic: [],
+      traffic: feed ? trafficInfo(feed, fastest, route) : null,
+    };
   }
 
   // Budget: hoeveel extra afstand een ViaVia redelijkerwijs mag kosten.
@@ -233,7 +240,7 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
   const queryKinds: PoiKind[] = [...kinds, ...(level.prank ? (["prank"] as PoiKind[]) : [])];
 
   onStage?.("pois");
-  const { pois, degraded, context } = await fetchPois(line, radius, queryKinds, signal);
+  const [{ pois, degraded, context }, feed] = await Promise.all([fetchPois(line, radius, queryKinds, signal), trafficP]);
   const scorer: Scorer = makeScorer(context, region.weights);
 
   // 3. Kandidaten met een interessantheidsscore.
@@ -352,7 +359,10 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
 
     const ratio = route.duration / Math.max(fastest.duration, 1);
     const scenery = routeScenery(route, scorer);
+    // Een ViaVia die zelf in de file staat, is geen ViaVia.
+    const jamMinutes = feed ? totalDelay(hitsOnRoute(feed.events, route)) / 60 : 0;
     const quality =
+      -jamMinutes * 0.8 +
       ordered.reduce((n, c) => n + c.score, 0) +
       scenery.share * 8 -
       Math.max(0, ratio - level.max) * 12 -
@@ -459,6 +469,7 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
     notes,
     sights,
     story,
+    traffic: feed ? trafficInfo(feed, fastest, worst) : null,
     scenicShare: best.scenery.share,
     scenic: best.scenery.segments,
   };

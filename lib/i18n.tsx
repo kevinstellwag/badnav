@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { regionConfig, regionFromLanguage } from "./region";
 import type { MapTheme } from "./mapstyle";
-import type { BadgeId, Difficulty, Locale, StopKind, Units } from "./types";
+import type { BadgeId, Difficulty, Locale, StopKind, TrafficKind, Units } from "./types";
 import type { VehicleId } from "./vehicles";
 
 /* -------------------------------------------------------------------------- */
@@ -142,6 +142,25 @@ export interface Messages {
     excludeIgnored: string;
     notWorseEnough: string;
     tagsMissing: string;
+  };
+  traffic: {
+    kinds: Record<TrafficKind, string>;
+    /** "File op de A12" */
+    what: (kind: TrafficKind, road?: string) => string;
+    /** "+12 min" bij de normale route */
+    jamDelay: (delay: string) => string;
+    /** Kopregel als de ViaVia door files sneller is dan de normale route. */
+    faster: (time: string) => string;
+    /** "Op de normale route" */
+    onNormal: string;
+    /** "Ook op je ViaVia" */
+    onVia: string;
+    clearVia: string;
+    source: string;
+    /** Gesproken waarschuwing. */
+    ahead: (kind: TrafficKind, road: string | undefined, dist: string, minutes: number) => string;
+    /** Banner tijdens het rijden. */
+    banner: (kind: TrafficKind, dist: string, delay: string) => string;
   };
   attribution: [string, string];
   more: {
@@ -385,6 +404,36 @@ const nl: Messages = {
     excludeIgnored: "De routeserver weigerde sommige wegen te vermijden. Hij is ook maar een server.",
     notWorseEnough: "Meer avontuur zat er hier niet in. De wegen zijn hier wel erg efficiënt.",
     tagsMissing: "Geen drempels of smalle wegen gevonden in de kaartdata. Je krijgt een extra lus als troost.",
+  },
+  traffic: {
+    kinds: {
+      jam: "File",
+      slow: "Langzaam verkeer",
+      accident: "Ongeval",
+      closure: "Afsluiting",
+      roadworks: "Werk in uitvoering",
+      hazard: "Let op",
+    },
+    what: (k, road) => {
+      const label = { jam: "File", slow: "Langzaam verkeer", accident: "Ongeval", closure: "Afsluiting", roadworks: "Werk in uitvoering", hazard: "Let op" }[k];
+      return road ? `${label} op de ${road}` : label;
+    },
+    jamDelay: (d) => `+${d} file`,
+    faster: (time) => `Vandaag ${time} sneller dan de normale route. Die staat vast.`,
+    onNormal: "Op de normale route",
+    onVia: "Ook op je ViaVia",
+    clearVia: "Je ViaVia is filevrij.",
+    source: "Verkeersinfo: NDW",
+    ahead: (k, road, dist, min) => {
+      const label = { jam: "File", slow: "Langzaam verkeer", accident: "Ongeval", closure: "Afsluiting", roadworks: "Werk in uitvoering", hazard: "Let op" }[k];
+      const where = road ? ` op de ${road}` : "";
+      const extra = min >= 1 ? ` Reken op zo'n ${min} ${min === 1 ? "minuut" : "minuten"} extra.` : "";
+      return `${label}${where} over ${dist}.${extra}`;
+    },
+    banner: (k, dist, delay) => {
+      const label = { jam: "File", slow: "Langzaam verkeer", accident: "Ongeval", closure: "Afsluiting", roadworks: "Werk in uitvoering", hazard: "Let op" }[k];
+      return delay ? `${label} over ${dist} · +${delay}` : `${label} over ${dist}`;
+    },
   },
   attribution: [
     "Kaart © OpenFreeMap · CARTO · Data © OpenStreetMap-bijdragers · Routes via OSRM",
@@ -642,6 +691,36 @@ const en: Messages = {
     excludeIgnored: "The routing server declined to avoid some roads. It's only a server.",
     notWorseEnough: "That's all the adventure this area had. The roads here are very efficient.",
     tagsMissing: "No speed bumps or narrow roads in the map data here. Have an extra loop instead.",
+  },
+  traffic: {
+    kinds: {
+      jam: "Traffic jam",
+      slow: "Slow traffic",
+      accident: "Accident",
+      closure: "Road closed",
+      roadworks: "Roadworks",
+      hazard: "Hazard",
+    },
+    what: (k, road) => {
+      const label = { jam: "Traffic jam", slow: "Slow traffic", accident: "Accident", closure: "Road closed", roadworks: "Roadworks", hazard: "Hazard" }[k];
+      return road ? `${label} on the ${road}` : label;
+    },
+    jamDelay: (d) => `+${d} traffic`,
+    faster: (time) => `${time} faster than the regular route today. That one's jammed.`,
+    onNormal: "On the regular route",
+    onVia: "Also on your ViaVia",
+    clearVia: "Your ViaVia is jam-free.",
+    source: "Traffic info: NDW",
+    ahead: (k, road, dist, min) => {
+      const label = { jam: "Traffic jam", slow: "Slow traffic", accident: "Accident", closure: "Road closed", roadworks: "Roadworks", hazard: "Hazard" }[k];
+      const where = road ? ` on the ${road}` : "";
+      const extra = min >= 1 ? ` Expect about ${min} ${min === 1 ? "minute" : "minutes"} extra.` : "";
+      return `${label}${where} in ${dist}.${extra}`;
+    },
+    banner: (k, dist, delay) => {
+      const label = { jam: "Traffic jam", slow: "Slow traffic", accident: "Accident", closure: "Road closed", roadworks: "Roadworks", hazard: "Hazard" }[k];
+      return delay ? `${label} in ${dist} · +${delay}` : `${label} in ${dist}`;
+    },
   },
   attribution: [
     "Map © OpenFreeMap · CARTO · Data © OpenStreetMap contributors · Routing by OSRM",
