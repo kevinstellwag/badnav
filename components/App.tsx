@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { ChevronRight, Crosshair, Layers, Loader2, Moon, Navigation, RotateCw, Share2, Shuffle, Sun } from "lucide-react";
+import { ChevronRight, Crosshair, Layers, Leaf, Loader2, Moon, Navigation, RotateCw, Share2, Shuffle, Sun } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BottomSheet, { type SheetSnap } from "./BottomSheet";
 import DifficultySelector from "./DifficultySelector";
@@ -330,13 +330,13 @@ export default function App() {
     const maxX = Math.max(...pts.map((p) => p[0]));
     const minY = Math.min(...pts.map((p) => p[1]));
     const maxY = Math.max(...pts.map((p) => p[1]));
-    // Zelfde verhouding als het kaartvak op de afbeelding (828 × 508).
-    const scale = Math.max((maxX - minX) / 828, (maxY - minY) / 508) || 1;
+    // Zelfde verhouding als het kaartvak op de afbeelding (828 × 448).
+    const scale = Math.max((maxX - minX) / 828, (maxY - minY) / 448) || 1;
     const offX = (828 - (maxX - minX) / scale) / 2 / 828;
-    const offY = (508 - (maxY - minY) / scale) / 2 / 508;
+    const offY = (448 - (maxY - minY) / scale) / 2 / 448;
     const norm = (c: LngLat): [number, number] => {
       const [x, y] = xy(c);
-      return [+(offX + (x - minX) / scale / 828).toFixed(4), +(offY + (y - minY) / scale / 508).toFixed(4)];
+      return [+(offX + (x - minX) / scale / 828).toFixed(4), +(offY + (y - minY) / scale / 448).toFixed(4)];
     };
     const thinLine = (line: LngLat[]) => {
       const step = Math.max(1, Math.ceil(line.length / 300));
@@ -358,14 +358,18 @@ export default function App() {
       via: `ViaVia · ${dur(plan.worst.duration)} · ${dist(plan.worst.distance)}`,
       normal: `${t.sheet.fastest} · ${dur(plan.fastest.duration)}`,
       level: t.difficulty[plan.difficulty].label,
-      chips: hl.slice(0, 6).map((h) => t.via.count(h.kind, h.count)),
+      chips: [
+        ...hl.slice(0, 4).map((h) => t.via.count(h.kind, h.count)),
+        ...(plan.scenicShare >= 0.15 ? [t.via.scenicShare(Math.round(plan.scenicShare * 100))] : []),
+      ],
+      story: plan.story,
       footer: `${t.via.tryIt} ${window.location.host}`,
       lines: { via: thinLine(plan.worst.geometry.coordinates), fast: thinLine(plan.fastest.geometry.coordinates) },
       pins: plan.stops.filter((s) => !s.hidden).map((s) => norm(s.coord)),
       start: norm(plan.start.coord),
       end: norm(plan.end.coord),
     };
-    const text = t.via.shareText(plan.start.label, plan.end.label, summary, dur(plan.worst.duration), dur(plan.fastest.duration), link);
+    const text = t.via.shareText(plan.start.label, plan.end.label, plan.story || summary, dur(plan.worst.duration), dur(plan.fastest.duration), link);
     const res = await shareImage(
       "/api/share",
       text,
@@ -434,6 +438,9 @@ export default function App() {
         </div>
         <p className="tnum mt-0.5 text-[13px] text-ink-500 dark:text-ink-400">{t.via.vsNormal(dur(extra), dist(plan.worst.distance))}</p>
 
+        {/* Het verhaal van de route: waarom deze rit de moeite waard is. */}
+        {plan.story && <p className="mt-2.5 text-[15px] font-medium leading-snug text-ink-800 dark:text-ink-100">{plan.story}</p>}
+
         {/* Wat je tegenkomt: de reden om deze route te rijden. */}
         {hl.length > 0 ? (
           <ul className="mt-3 flex flex-wrap gap-1.5" aria-label={t.via.highlights}>
@@ -446,6 +453,12 @@ export default function App() {
                 {t.via.count(h.kind, h.count)}
               </li>
             ))}
+            {plan.scenicShare >= 0.15 && (
+              <li className="tnum flex items-center gap-1.5 rounded-full bg-emerald-100 py-1 pl-2 pr-2.5 text-[12.5px] font-semibold text-emerald-900 dark:bg-emerald-400/15 dark:text-emerald-300">
+                <Leaf size={14} />
+                {t.via.scenicShare(Math.round(plan.scenicShare * 100))}
+              </li>
+            )}
           </ul>
         ) : (
           <p className="mt-3 text-[13px] text-ink-500 dark:text-ink-400">{t.via.noHighlights}</p>
