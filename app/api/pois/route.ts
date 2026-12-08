@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import type { LngLat, Poi } from "@/lib/types";
+import type { LngLat, Poi, RouteContext } from "@/lib/types";
 import { haversine } from "@/lib/geo";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 25;
+export const maxDuration = 40;
 
 const MIRRORS = [
   "https://overpass-api.de/api/interpreter",
@@ -20,12 +20,14 @@ const FUNNY_EN =
 const CAR_ROAD = "^(primary|secondary|tertiary|unclassified|residential|living_street)$";
 const NOT_PRIVATE = `["access"!~"^(private|no|customers|permit|delivery)$"]["motor_vehicle"!~"^(no|private)$"]["motorcar"!~"^(no|private)$"]`;
 
-type Kind = "ferry" | "view" | "roundabout" | "street" | "narrow" | "bumps" | "prank";
+type Kind = "ferry" | "view" | "water" | "nature" | "scenic" | "roundabout" | "street" | "narrow" | "bumps" | "prank";
 
 interface Body {
   line: LngLat[];
   radius: number;
   kinds: Kind[];
+  /** Ook omgevingsdata ophalen (water, natuur, industrie, woonwijk) om schoonheid te scoren. */
+  context?: boolean;
 }
 
 interface OsmElement {
@@ -39,6 +41,7 @@ interface OsmElement {
 }
 
 const cache = new Map<string, { at: number; pois: Poi[] }>();
+const ctxCache = new Map<string, { at: number; context: RouteContext }>();
 const CACHE_MS = 1000 * 60 * 30;
 
 function buildQuery({ line, radius, kinds }: Body): string {
@@ -56,7 +59,21 @@ function buildQuery({ line, radius, kinds }: Body): string {
   }
   if (kinds.includes("view")) {
     q.push(`(node["tourism"="viewpoint"]${around};node["natural"="peak"]["name"]${around};);out qt 60;`);
-    q.push(`nwr["natural"="water"]["water"~"^(lake|reservoir|pond|river)$"]["name"]${around};out center qt 25;`);
+  }
+  if (kinds.includes("water")) {
+    // Benoemde meren en rivieren: "langs de Reeuwijkse Plassen".
+    q.push(`nwr["natural"="water"]["water"~"^(lake|reservoir|pond|river|oxbow)$"]["name"]${around};out center qt 40;`);
+    q.push(`way["waterway"~"^(river|canal)$"]["name"]${around};out center qt 60;`);
+  }
+  if (kinds.includes("nature")) {
+    q.push(
+      `(nwr["leisure"="nature_reserve"]["name"]${around};nwr["boundary"="protected_area"]["name"]${around};` +
+        `nwr["landuse"="forest"]["name"]${around};nwr["natural"="wood"]["name"]${around};nwr["natural"="heath"]["name"]${around};);out center qt 80;`,
+    );
+  }
+  if (kinds.includes("scenic")) {
+    // Wegen die in OSM als mooi gemarkeerd zijn.
+    q.push(`way["highway"~"${CAR_ROAD}"]["scenic"="yes"]${NOT_PRIVATE}${around};out center qt 60;`);
   }
   if (kinds.includes("roundabout")) {
     q.push(`way["junction"~"^(roundabout|circular)$"]["highway"]${near};out center qt 150;`);
@@ -83,6 +100,55 @@ function buildQuery({ line, radius, kinds }: Body): string {
     );
   }
   return q.join("\n");
+}
+
+/**
+ * Omgevingsdata: waar is water, natuur, industrie en woonwijk? Alleen middelpunten,
+ * genoeg om stops en routestukken een schoonheidsscore te geven.
+ */
+function buildContextQuery({ line, radius }: Body): string {
+  const r = Math.round(Math.min(radius + 500, 9000));
+  const poly = line.map(([lng, lat]) => `${lat.toFixed(4)},${lng.toFixed(4)}`).join(",");
+  const around = `(around:${r},${poly})`;
+  return [
+    "[out:json][timeout:20];",
+    `(way["waterway"~"^(river|canal|stream)$"]${around};nwr["natural"="water"]${around};);out center qt 450;`,
+    `(nwr["leisure"="nature_reserve"]${around};nwr["boundary"="protected_area"]${around};way["landuse"="forest"]${around};way["natural"~"^(wood|heath|wetland)$"]${around};);out center qt 450;`,
+    `nwr["landuse"~"^(industrial|commercial|retail)$"]${around};out center qt 250;`,
+    `way["landuse"="residential"]${around};out center qt 350;`,
+  ].join("\n");
+}
+
+function normalizeContext(elements: OsmElement[]): RouteContext {
+  const ctx: RouteContext = { water: [], nature: [], industrial: [], residential: [], named: [] };
+  const seen = new Set<string>();
+  for (const el of elements) {
+    const t = el.tags ?? {};
+    const c: LngLat | null = el.lat != null && el.lon != null ? [el.lon, el.lat] : el.center ? [el.center.lon, el.center.lat] : null;
+    if (!c) continue;
+    const p: LngLat = [Math.round(c[0] * 1e5) / 1e5, Math.round(c[1] * 1e5) / 1e5];
+    let kind: "water" | "nature" | null = null;
+    if (t.waterway || t.natural === "water") {
+      ctx.water.push(p);
+      kind = "water";
+    } else if (
+      t.leisure === "nature_reserve" || t.boundary === "protected_area" || t.landuse === "forest" ||
+      t.natural === "wood" || t.natural === "heath" || t.natural === "wetland"
+    ) {
+      ctx.nature.push(p);
+      kind = "nature";
+    } else if (t.landuse === "industrial" || t.landuse === "commercial" || t.landuse === "retail") {
+      ctx.industrial.push(p);
+    } else if (t.landuse === "residential") {
+      ctx.residential.push(p);
+    }
+    if (kind && t.name && !seen.has(t.name)) {
+      seen.add(t.name);
+      ctx.named.push({ name: t.name, kind, coord: p });
+    }
+  }
+  ctx.named = ctx.named.slice(0, 200);
+  return ctx;
 }
 
 async function runOverpass(query: string): Promise<OsmElement[]> {
@@ -143,6 +209,21 @@ function normalize(elements: OsmElement[]): Poi[] {
       });
     } else if (!c) {
       continue;
+    } else if (t.highway && t.scenic === "yes") {
+      pois.push({ id: `scenic-${el.id}`, kind: "scenic", name: t.name ?? t.ref ?? "", fallback: t.name || t.ref ? undefined : "scenic", coord: c, sub: "scenic" });
+    } else if ((t.waterway === "river" || t.waterway === "canal" || t.natural === "water") && t.name) {
+      const key = `w:${t.name.toLowerCase()}`;
+      if (seenStreet.has(key)) continue;
+      seenStreet.add(key);
+      pois.push({ id: `water-${el.type}-${el.id}`, kind: "water", name: t.name, coord: c, sub: t.waterway ?? t.water ?? "water" });
+    } else if (
+      t.name &&
+      (t.leisure === "nature_reserve" || t.boundary === "protected_area" || t.landuse === "forest" || t.natural === "wood" || t.natural === "heath")
+    ) {
+      const key = `n:${t.name.toLowerCase()}`;
+      if (seenStreet.has(key)) continue;
+      seenStreet.add(key);
+      pois.push({ id: `nature-${el.type}-${el.id}`, kind: "nature", name: t.name, coord: c, sub: t.leisure ?? t.landuse ?? t.natural ?? "nature" });
     } else if (t.tourism === "viewpoint" || t.natural === "peak") {
       pois.push({
         id: `view-${el.id}`,
@@ -150,9 +231,8 @@ function normalize(elements: OsmElement[]): Poi[] {
         name: t.name ?? "",
         fallback: t.name ? undefined : t.natural === "peak" ? "peak" : "view",
         coord: c,
+        sub: t.natural === "peak" ? "peak" : "viewpoint",
       });
-    } else if (t.natural === "water" && t.name) {
-      pois.push({ id: `water-${el.type}-${el.id}`, kind: "view", name: t.name, coord: c });
     } else if (t.junction === "roundabout" || t.junction === "circular") {
       roundabouts.push(c);
     } else if (t.traffic_calming) {
@@ -212,7 +292,7 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
-  const allowed: Kind[] = ["ferry", "view", "roundabout", "street", "narrow", "bumps", "prank"];
+  const allowed: Kind[] = ["ferry", "view", "water", "nature", "scenic", "roundabout", "street", "narrow", "bumps", "prank"];
   body.kinds = (body.kinds ?? []).filter((k) => allowed.includes(k));
   if (!Array.isArray(body.line) || body.line.length < 2 || body.line.length > 40 || !body.kinds.length) {
     return NextResponse.json({ pois: [], degraded: false });
@@ -220,16 +300,32 @@ export async function POST(req: Request) {
   body.radius = Math.max(500, Math.min(20000, Number(body.radius) || 3000));
 
   const query = buildQuery(body);
-  const hit = cache.get(query);
-  if (hit && Date.now() - hit.at < CACHE_MS) return NextResponse.json({ pois: hit.pois, degraded: false });
+  const ctxQuery = body.context ? buildContextQuery(body) : null;
 
-  try {
+  // POI's en omgeving tegelijk ophalen; als de omgeving faalt, gaan we gewoon zonder.
+  const poiTask = (async () => {
+    const hit = cache.get(query);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit.pois;
     const pois = normalize(await runOverpass(query));
     cache.set(query, { at: Date.now(), pois });
     if (cache.size > 100) cache.delete(cache.keys().next().value as string);
-    return NextResponse.json({ pois, degraded: false });
-  } catch {
-    // Geen paniek: de client verzint dan zelf een omweg.
-    return NextResponse.json({ pois: [], degraded: true });
+    return pois;
+  })();
+  const ctxTask = (async () => {
+    if (!ctxQuery) return null;
+    const hit = ctxCache.get(ctxQuery);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit.context;
+    const context = normalizeContext(await runOverpass(ctxQuery));
+    ctxCache.set(ctxQuery, { at: Date.now(), context });
+    if (ctxCache.size > 60) ctxCache.delete(ctxCache.keys().next().value as string);
+    return context;
+  })();
+
+  const [poiRes, ctxRes] = await Promise.allSettled([poiTask, ctxTask]);
+  const context = ctxRes.status === "fulfilled" ? ctxRes.value : null;
+  if (poiRes.status === "rejected") {
+    // Geen paniek: de client kiest dan zelf een binnendoorweg.
+    return NextResponse.json({ pois: [], degraded: true, context });
   }
+  return NextResponse.json({ pois: poiRes.value, degraded: false, context });
 }
