@@ -24,12 +24,12 @@ const decode = (s: string) =>
 export const inNL = (lon: number, lat: number) => lon > NL.minLon && lon < NL.maxLon && lat > NL.minLat && lat < NL.maxLat;
 
 /** GML posList: "lat lon lat lon …" (soms lon lat). We herkennen de volgorde aan Nederland. */
-function parsePosList(s: string): LngLat[] {
+function parsePosList(s: string, dim = 2): LngLat[] {
   const n = s.split(/[\s,]+/).map(Number).filter((x) => Number.isFinite(x));
-  if (n.length < 4) return [];
+  if (n.length < 2 * dim) return [];
   const latFirst = n[0] > 49 && n[0] < 55;
   const out: LngLat[] = [];
-  for (let i = 0; i + 1 < n.length; i += 2) {
+  for (let i = 0; i + 1 < n.length; i += dim) {
     const [lon, lat] = latFirst ? [n[i + 1], n[i]] : [n[i], n[i + 1]];
     if (inNL(lon, lat)) out.push([+lon.toFixed(5), +lat.toFixed(5)]);
   }
@@ -93,25 +93,56 @@ function isActive(rec: string, now: number) {
   return true;
 }
 
-export function parseSituations(xml: string, now = Date.now()): TrafficEvent[] {
+/** Wat er in het bestand zat: om te controleren of de echte data goed binnenkomt. */
+export interface ParseStats {
+  records: number;
+  byType: Record<string, number>;
+  inactive: number;
+  noCoordinates: number;
+  kept: number;
+}
+
+/** Alle posLists met hun srsDimension (2 of 3 getallen per punt). */
+function posLists(rec: string): LngLat[][] {
+  const re = /<(?:[\w-]+:)?posList\b([^>]*)>([^<]*)<\/(?:[\w-]+:)?posList>/g;
+  return [...rec.matchAll(re)].map((m) => {
+    const dim = Number(/srsDimension="(\d)"/.exec(m[1])?.[1] ?? /srsDimension="(\d)"/.exec(rec)?.[1] ?? 2);
+    return parsePosList(m[2], dim === 3 ? 3 : 2);
+  });
+}
+
+export function parseSituations(xml: string, now = Date.now(), stats?: ParseStats): TrafficEvent[] {
   const out: TrafficEvent[] = [];
   const recRe = /<(?:[\w-]+:)?situationRecord\b([^>]*)>([\s\S]*?)<\/(?:[\w-]+:)?situationRecord>/g;
   for (const m of xml.matchAll(recRe)) {
     const attrs = m[1];
     const rec = m[2];
     const type = /xsi:type="(?:[\w-]+:)?(\w+)"/.exec(attrs)?.[1] ?? "";
+    if (stats) {
+      stats.records++;
+      stats.byType[type || "?"] = (stats.byType[type || "?"] ?? 0) + 1;
+    }
     const kind = kindOf(type, rec);
-    if (!kind || !isActive(rec, now)) continue;
+    if (!kind) continue;
+    if (!isActive(rec, now)) {
+      if (stats) stats.inactive++;
+      continue;
+    }
     const id = /\bid="([^"]+)"/.exec(attrs)?.[1] ?? `${type}-${out.length}`;
 
     // Locatie: lijnstukken (posList) en/of losse punten (latitude/longitude).
-    const lines = all(rec, "posList").map(parsePosList).filter((l) => l.length >= 2);
+    const lines = posLists(rec).filter((l) => l.length >= 2);
     const line = lines.sort((a, b) => lengthOf(b) - lengthOf(a))[0];
     const lats = all(rec, "latitude").map(Number);
     const lons = all(rec, "longitude").map(Number);
     let point: LngLat | undefined = line ? line[0] : undefined;
     if (!point && lats.length && lons.length && inNL(lons[0], lats[0])) point = [+lons[0].toFixed(5), +lats[0].toFixed(5)];
-    if (!point) continue; // alleen een VILD/ALERT-C-code: zonder tabel niet op de kaart te zetten
+    if (!point) {
+      // Alleen een VILD/ALERT-C-code: zonder die tabel niet op de kaart te zetten.
+      if (stats) stats.noCoordinates++;
+      continue;
+    }
+    if (stats) stats.kept++;
 
     const queue = Number(first(rec, "queueLength"));
     const delay = Number(first(rec, "delayTimeValue"));
