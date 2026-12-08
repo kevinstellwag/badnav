@@ -142,7 +142,7 @@ export function useNavigation(opts: Options) {
     gaveUp: false,
     plain: false,
     sights: [] as Sight[],
-    seen: [] as { kind: Stop["kind"]; name: string }[],
+    seen: [] as { kind: Stop["kind"]; name: string; near?: string }[],
     seenIds: new Set<string>(),
     weakTimer: null as ReturnType<typeof setInterval> | null,
   });
@@ -383,7 +383,7 @@ export function useNavigation(opts: Options) {
           if (stop && !stop.hidden) say(msg.speech.stopReached(stop.name));
           if (stop && !stop.hidden && stop.kind !== "penalty" && !cur.seenIds.has(stop.id)) {
             cur.seenIds.add(stop.id);
-            cur.seen.push({ kind: stop.kind, name: stop.name });
+            cur.seen.push({ kind: stop.kind, name: stop.name, near: stop.near });
           }
         }
         cur.passed = p.passedWaypoints;
