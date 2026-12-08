@@ -10,7 +10,8 @@ import { excludesFor, fetchRoute, penaltyStop } from "@/lib/planner";
 import { DRIVE_REMARKS } from "@/lib/quips";
 import { DriveSimulator, SIM_SPEEDUP, type Fix } from "@/lib/simulator";
 import { speech } from "@/lib/speech";
-import type { BadgeId, Difficulty, Locale, LngLat, Plan, Prefs, RouteResult, Sight, Stop, TripReport, Units, Waypoint } from "@/lib/types";
+import { fetchTraffic, hitsOnRoute } from "@/lib/traffic";
+import type { BadgeId, Difficulty, Locale, LngLat, Plan, Prefs, RouteResult, Sight, Stop, TrafficEvent, TrafficHit, TrafficKind, TripReport, Units, Waypoint } from "@/lib/types";
 
 const BASE_OFF_ROUTE_M = 45;
 const REROUTE_COOLDOWN_MS = 15000;
@@ -70,6 +71,10 @@ export interface NavState {
   newBadges: BadgeId[];
   /** Navigeren op de normale/snelste route (geen stops, geen grappen). */
   plain: boolean;
+  /** Actuele verkeersmeldingen (NDW), ververst tijdens het rijden. */
+  traffic: TrafficEvent[] | null;
+  /** Eerstvolgende file of afsluiting op je route. */
+  trafficAhead: { kind: TrafficKind; dist: number; delay: number; road?: string } | null;
 }
 
 const INITIAL: NavState = {
@@ -93,7 +98,14 @@ const INITIAL: NavState = {
   report: null,
   newBadges: [],
   plain: false,
+  traffic: null,
+  trafficAhead: null,
 };
+
+/** Om de hoeveel tijd we tijdens het rijden het verkeer opnieuw ophalen. */
+const TRAFFIC_REFRESH_MS = 3 * 60_000;
+/** Vanaf deze afstand waarschuwen we voor een file. */
+const TRAFFIC_WARN_M = 3000;
 
 export function useNavigation(opts: Options) {
   const [state, setState] = useState<NavState>(INITIAL);
@@ -145,6 +157,10 @@ export function useNavigation(opts: Options) {
     seen: [] as { kind: Stop["kind"]; name: string; near?: string }[],
     seenIds: new Set<string>(),
     weakTimer: null as ReturnType<typeof setInterval> | null,
+    trafficTimer: null as ReturnType<typeof setInterval> | null,
+    trafficEvents: [] as TrafficEvent[],
+    trafficHits: [] as TrafficHit[],
+    trafficSaid: new Set<string>(),
   });
 
   const msgs = () => MESSAGES[optsRef.current.locale];
@@ -199,6 +215,7 @@ export function useNavigation(opts: Options) {
       cur.lastAlong = 0;
       cur.lastTimeAt = 0;
       cur.announced = new Set();
+      cur.trafficHits = hitsOnRoute(cur.trafficEvents, route);
       setState((s) => ({ ...s, route, tracker, waypoints }));
       void loadMaxspeeds(route);
     },
@@ -247,6 +264,8 @@ export function useNavigation(opts: Options) {
     cur.sim = null;
     if (cur.weakTimer) clearInterval(cur.weakTimer);
     cur.weakTimer = null;
+    if (cur.trafficTimer) clearInterval(cur.trafficTimer);
+    cur.trafficTimer = null;
   }, []);
 
   /* ------------------------------------------------------- Aankomst */
@@ -344,7 +363,26 @@ export function useNavigation(opts: Options) {
       cur.lastAlong = p.along;
       cur.lastTimeAt = p.timeAtAlong;
       const paceFactor = cur.paceExpected > 120 ? Math.min(1.5, Math.max(0.75, cur.paceReal / cur.paceExpected)) : 1;
-      const eta = p.remainingTime * (0.5 + 0.5 * paceFactor);
+      let eta = p.remainingTime * (0.5 + 0.5 * paceFactor);
+
+      // Files vóór je: vertraging bij de aankomsttijd, en op tijd waarschuwen.
+      let trafficAhead: NavState["trafficAhead"] = null;
+      for (const h of cur.trafficHits) {
+        const end = h.along + h.length;
+        if (end < p.along || h.kind === "roadworks") continue;
+        // Sta je er al in? Dan telt alleen het stuk dat nog komt.
+        const left = h.length > 0 ? Math.min(1, (end - p.along) / h.length) : 1;
+        eta += h.delay * left;
+        const dist = Math.max(0, h.along - p.along);
+        const matters = h.delay >= 60 || h.kind === "closure" || h.kind === "accident";
+        if (!matters) continue;
+        trafficAhead ??= { kind: h.kind, dist, delay: Math.round(h.delay * left), road: h.road };
+        if (dist < TRAFFIC_WARN_M && dist > 150 && !cur.trafficSaid.has(h.id)) {
+          cur.trafficSaid.add(h.id);
+          say(msg.traffic.ahead(h.kind, h.road, spokenDistance(dist, o.locale, o.units), Math.round(h.delay / 60)));
+          void haptic("alert");
+        }
+      }
 
       // Rotondes en ponten tellen zodra je ze passeert.
       if (cur.lastNext >= 0 && p.next !== cur.lastNext) {
@@ -490,7 +528,7 @@ export function useNavigation(opts: Options) {
         at: performance.now(),
         maxExtrapolate: 3000,
       };
-      setState((s) => ({ ...s, fix, heading, progress: p, anchor, eta, speedKmh, gps: "ok" }));
+      setState((s) => ({ ...s, fix, heading, progress: p, anchor, eta, speedKmh, gps: "ok", trafficAhead }));
     },
     [reroute, say, finish],
   );
@@ -549,6 +587,9 @@ export function useNavigation(opts: Options) {
     });
     const tracker = new RouteTracker(route);
     cur.tracker = tracker;
+    cur.trafficEvents = plan.traffic?.events ?? [];
+    cur.trafficHits = hitsOnRoute(cur.trafficEvents, route);
+    cur.trafficSaid = new Set();
     cur.waypoints = waypoints;
     cur.passed = 0;
     cur.lastNext = -1;
@@ -566,7 +607,22 @@ export function useNavigation(opts: Options) {
       plain: fastest,
       muted: speech.isMuted(),
       gps: o.simulate ? "ok" : "searching",
+      traffic: plan.traffic?.events ?? null,
     });
+
+    // Verkeer verversen zolang je rijdt (alleen als er verkeersinfo is: Nederland).
+    if (plan.traffic) {
+      cur.trafficTimer = setInterval(async () => {
+        if (!cur.active || cur.arrived || !cur.tracker) return;
+        const line = cur.tracker.route.geometry.coordinates;
+        const fromIdx = Math.max(0, line.findIndex((_, i) => cur.tracker!.acc[i] >= cur.lastAlong) - 1);
+        const feed = await fetchTraffic(line.slice(fromIdx), undefined, 2000);
+        if (!feed || !cur.active) return;
+        cur.trafficEvents = feed.events;
+        cur.trafficHits = hitsOnRoute(feed.events, cur.tracker.route);
+        setState((s) => ({ ...s, traffic: feed.events }));
+      }, TRAFFIC_REFRESH_MS);
+    }
 
     void loadMaxspeeds(route);
     const visible = stops.filter((s) => !s.hidden).length;
