@@ -4,7 +4,6 @@ import type { LngLat, RouteResult, RouteStep } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 const OSRM = "https://router.project-osrm.org/route/v1/driving";
-const KMH_PER_MPH = 1.609344;
 
 interface OsrmStep {
   mode: string;
@@ -15,7 +14,6 @@ interface OsrmStep {
   duration: number;
   maneuver: { type: string; modifier?: string; exit?: number; location: LngLat };
 }
-type OsrmMaxspeed = { speed?: number; unit?: string; none?: boolean; unknown?: boolean };
 interface OsrmResponse {
   code: string;
   message?: string;
@@ -23,7 +21,7 @@ interface OsrmResponse {
     geometry: { type: "LineString"; coordinates: LngLat[] };
     duration: number;
     distance: number;
-    legs: { steps: OsrmStep[]; annotation?: { maxspeed?: OsrmMaxspeed[] } }[];
+    legs: { steps: OsrmStep[]; annotation?: { nodes?: number[] } }[];
   }[];
   waypoints?: { location: LngLat }[];
 }
@@ -41,14 +39,16 @@ function cacheSet(key: string, data: RouteResult) {
   if (cache.size > 300) cache.delete(cache.keys().next().value as string);
 }
 
-async function callOsrm(coords: string, exclude: string[]): Promise<OsrmResponse> {
+async function callOsrm(coords: string, exclude: string[], withNodes: boolean): Promise<OsrmResponse> {
   const params = new URLSearchParams({
     overview: "full",
     geometries: "geojson",
     steps: "true",
-    annotations: "maxspeed",
     continue_straight: "true",
   });
+  // OSM-node-ID's per punt: daarmee zoekt /api/maxspeed later de maximumsnelheden op.
+  // (De publieke OSRM-server kent geen `annotations=maxspeed`.)
+  if (withNodes) params.set("annotations", "nodes");
   if (exclude.length) params.set("exclude", exclude.join(","));
   const res = await fetch(`${OSRM}/${coords}?${params}`, {
     headers: { "User-Agent": "DeSlechtsteRoute/0.2" },
@@ -61,11 +61,6 @@ function sq(a: LngLat, b: LngLat) {
   const dx = (a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180);
   const dy = a[1] - b[1];
   return dx * dx + dy * dy;
-}
-
-function toKmh(m: OsrmMaxspeed | undefined): number | null {
-  if (!m || m.none || m.unknown || typeof m.speed !== "number" || m.speed <= 0) return null;
-  return m.unit === "mph" ? Math.round(m.speed * KMH_PER_MPH) : m.speed;
 }
 
 function summarize(data: OsrmResponse, exclude: string[]): RouteResult {
@@ -116,11 +111,20 @@ function summarize(data: OsrmResponse, exclude: string[]): RouteResult {
     }
   });
 
-  // Maxspeed per segment, alle legs achter elkaar; lengte gelijktrekken met de geometrie.
-  const flat: (number | null)[] = [];
-  for (const leg of r.legs) for (const m of leg.annotation?.maxspeed ?? []) flat.push(toKmh(m));
-  const segs = Math.max(0, coords.length - 1);
-  const maxspeeds = flat.length >= segs ? flat.slice(0, segs) : [...flat, ...Array(segs - flat.length).fill(null)];
+  // Node-ID's per coördinaat; legs delen hun begin-/eindpunt, dus dat niet dubbel tellen.
+  const nodes: number[] = [];
+  r.legs.forEach((leg, i) => {
+    const n = leg.annotation?.nodes ?? [];
+    nodes.push(...(i > 0 && nodes.length && n[0] === nodes[nodes.length - 1] ? n.slice(1) : n));
+  });
+  // Kleine verschillen (bij legovergangen) gelijktrekken; grote = niet bruikbaar.
+  const aligned = nodes.length > 0 && Math.abs(nodes.length - coords.length) <= r.legs.length;
+  if (aligned) {
+    while (nodes.length < coords.length) nodes.push(nodes[nodes.length - 1]);
+    nodes.length = coords.length;
+  }
+  // Maximumsnelheden worden pas bij het navigeren ingevuld (via /api/maxspeed).
+  const maxspeeds: (number | null)[] = Array(Math.max(0, coords.length - 1)).fill(null);
 
   return {
     geometry: r.geometry,
@@ -132,6 +136,7 @@ function summarize(data: OsrmResponse, exclude: string[]): RouteResult {
     excluded: exclude,
     steps,
     maxspeeds,
+    nodes: aligned ? nodes : undefined,
   };
 }
 
@@ -167,9 +172,17 @@ export async function GET(req: Request) {
   if (wanted.length) attempts.push([]);
 
   let lastError = "No route found";
-  for (const exclude of attempts) {
+  let withNodes = true;
+  for (let a = 0; a < attempts.length; a++) {
+    const exclude = attempts[a];
     try {
-      const data = await callOsrm(coords, exclude);
+      const data = await callOsrm(coords, exclude, withNodes);
+      if (data.code === "InvalidQuery" && withNodes) {
+        // Server snapt de annotations niet: zonder opnieuw proberen.
+        withNodes = false;
+        a--;
+        continue;
+      }
       if (data.code !== "Ok" || !data.routes?.length) {
         lastError = data.message ?? data.code;
         if (data.code === "NoRoute" && exclude.length === 0) break;
