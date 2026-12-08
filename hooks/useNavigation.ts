@@ -118,14 +118,46 @@ export function useNavigation(opts: Options) {
   }, []);
 
   /* ----------------------------------------------------------- Herberekenen */
-  const setRoute = useCallback((route: RouteResult, waypoints: Waypoint[]) => {
-    const tracker = new RouteTracker(route);
-    r.current.tracker = tracker;
-    r.current.waypoints = waypoints;
-    r.current.passed = 0;
-    r.current.announced = new Set();
-    setState((s) => ({ ...s, route, tracker, waypoints }));
+  /**
+   * Maximumsnelheden ophalen voor de huidige route (één keer per route).
+   * OSRM levert de node-ID's, /api/maxspeed zoekt de limieten op in OSM.
+   */
+  const loadMaxspeeds = useCallback(async (route: RouteResult) => {
+    const o = optsRef.current;
+    let known = route.maxspeeds.some((m) => m != null);
+    if (!known && route.nodes?.length) {
+      try {
+        const res = await fetch("/api/maxspeed", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nodes: route.nodes }),
+        });
+        const j = (await res.json()) as { maxspeeds?: (number | null)[] };
+        if (j.maxspeeds?.length) {
+          // In-place: de tracker en simulator lezen dezelfde array.
+          const n = Math.min(j.maxspeeds.length, route.maxspeeds.length);
+          for (let i = 0; i < n; i++) route.maxspeeds[i] = j.maxspeeds[i];
+          known = j.maxspeeds.some((m) => m != null);
+        }
+      } catch {
+        // Geen limieten = geen snelheidsbord en geen straf.
+      }
+    }
+    if (!known && o.simulate && o.difficulty === "hardcore" && r.current.active) o.onToast(MESSAGES[o.locale].toast.noSpeedData);
   }, []);
+
+  const setRoute = useCallback(
+    (route: RouteResult, waypoints: Waypoint[]) => {
+      const tracker = new RouteTracker(route);
+      r.current.tracker = tracker;
+      r.current.waypoints = waypoints;
+      r.current.passed = 0;
+      r.current.announced = new Set();
+      setState((s) => ({ ...s, route, tracker, waypoints }));
+      void loadMaxspeeds(route);
+    },
+    [loadMaxspeeds],
+  );
 
   const reroute = useCallback(
     async (from: LngLat, waypoints: Waypoint[], reason: "offroute" | "penalty" | "giveup") => {
@@ -318,8 +350,9 @@ export function useNavigation(opts: Options) {
     const visible = plan.stops.filter((s) => !s.hidden).length;
     say(msg.speech.start(visible), true);
 
+    void loadMaxspeeds(plan.worst);
+
     if (o.simulate) {
-      if (o.difficulty === "hardcore" && !DriveSimulator.hasSpeedData(plan.worst)) o.onToast(msg.toast.noSpeedData);
       cur.sim = new DriveSimulator({ getRoute: () => cur.tracker!.route, onFix: (f) => onFix(f) });
       cur.sim.start();
     } else if ("geolocation" in navigator) {
@@ -340,7 +373,7 @@ export function useNavigation(opts: Options) {
     } else {
       o.onToast(msg.toast.geoUnsupported);
     }
-  }, [onFix, requestWakeLock, say]);
+  }, [onFix, requestWakeLock, say, loadMaxspeeds]);
 
   const stop = useCallback(() => {
     const cur = r.current;
