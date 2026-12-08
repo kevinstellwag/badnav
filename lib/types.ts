@@ -83,6 +83,8 @@ export interface RouteResult {
   steps: RouteStep[];
   /** Maximumsnelheid in km/u per segment (lengte = coördinaten − 1); null = onbekend. */
   maxspeeds: (number | null)[];
+  /** OSM-node-ID per coördinaat (uit OSRM), om maximumsnelheden op te zoeken. */
+  nodes?: number[];
 }
 
 export interface Poi {
