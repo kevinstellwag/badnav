@@ -1,9 +1,12 @@
-import { CircleHelp, Eye, Activity, Repeat, RotateCw, Ship, Signpost, TriangleAlert, Waypoints, MoveHorizontal } from "lucide-react";
+import { CircleHelp, Eye, Activity, Repeat, RotateCw, Ship, Signpost, TriangleAlert, Waypoints, MoveHorizontal, Waves, Trees, Sparkles } from "lucide-react";
 import type { StopKind } from "@/lib/types";
 
 const ICONS: Record<StopKind, typeof Ship> = {
   ferry: Ship,
   view: Eye,
+  water: Waves,
+  nature: Trees,
+  scenic: Sparkles,
   street: Signpost,
   narrow: MoveHorizontal,
   bumps: Activity,
