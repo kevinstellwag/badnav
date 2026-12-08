@@ -137,6 +137,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     const worst = map.getSource("worst") as GeoJSONSource | undefined;
     if (n) {
       fastest?.setData(EMPTY);
+      (map.getSource("scenic") as GeoJSONSource | undefined)?.setData(EMPTY);
       worst?.setData({ type: "Feature", properties: {}, geometry: n.route.geometry });
       if (map.getLayer("dsr-buildings")) map.setLayoutProperty("dsr-buildings", "visibility", "visible");
       return;
@@ -144,6 +145,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     const rc = routeColors(mapThemeRef.current, themeRef.current === "dark");
     fastest?.setData(p && p.difficulty !== "normal" ? { type: "Feature", properties: {}, geometry: p.fastest.geometry } : EMPTY);
     worst?.setData(p ? { type: "Feature", properties: {}, geometry: p.worst.geometry } : EMPTY);
+    // Mooie stukken (langs water en groen) krijgen een groene gloed onder de route.
+    (map.getSource("scenic") as GeoJSONSource | undefined)?.setData(
+      p && p.scenic?.length ? { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: p.scenic } } : EMPTY,
+    );
     (map.getSource("maneuver") as GeoJSONSource | undefined)?.setData(EMPTY);
     if (map.getLayer("worst-line")) map.setPaintProperty("worst-line", "line-gradient", solid(rc.line));
     // 3D-gebouwen: altijd in Legoland (blokjes!), anders alleen tijdens navigeren.
@@ -164,6 +169,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     // lineMetrics: nodig voor het grijze "al gereden" stuk via line-gradient.
     if (!map.getSource("worst")) map.addSource("worst", { type: "geojson", data: EMPTY, lineMetrics: true });
     if (!map.getSource("maneuver")) map.addSource("maneuver", { type: "geojson", data: EMPTY });
+    if (!map.getSource("scenic")) map.addSource("scenic", { type: "geojson", data: EMPTY });
 
     // 3D-gebouwen voor de navigatiestand, als de stijl ze nog niet heeft.
     const hasExtrusion = style.layers?.some((l) => l.type === "fill-extrusion");
@@ -224,6 +230,16 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         beforeId,
       );
     }
+    map.addLayer(
+      {
+        id: "scenic-glow",
+        type: "line",
+        source: "scenic",
+        layout: round,
+        paint: { "line-color": dark ? "#4fd08a" : "#2fa866", "line-width": w(14, 28), "line-blur": w(3, 6), "line-opacity": 0.45 },
+      },
+      beforeId,
+    );
     map.addLayer(
       {
         id: "worst-casing",
@@ -635,8 +651,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     if (plan && !inNav) {
       // Onderweg: kleine stipjes langs de route.
       for (const sight of plan.sights) {
+        // Mooie plekken (uitzicht, water, natuur) iets groter en in kleur.
+        const pretty = ["view", "water", "nature", "scenic", "ferry"].includes(sight.kind);
         const dot = el(
-          "h-3 w-3 rounded-full bg-white ring-[2.5px] ring-ink-900 shadow dark:bg-ink-200",
+          pretty
+            ? `h-4 w-4 rounded-full ring-[2.5px] ring-ink-900 shadow ${sight.kind === "water" || sight.kind === "ferry" ? "bg-sky-400" : sight.kind === "view" ? "bg-accent" : "bg-emerald-400"}`
+            : "h-3 w-3 rounded-full bg-white ring-[2.5px] ring-ink-900 shadow dark:bg-ink-200",
         );
         dot.title = sight.name;
         add(dot, sight.coord);
