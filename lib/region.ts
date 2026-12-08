@@ -6,7 +6,7 @@ export interface RegionConfig {
   id: RegionId;
   units: Units;
   /** Hoe graag we een soort tussenstop kiezen (1 = neutraal, hoger = vaker). */
-  weights: Record<Poi["kind"] | "detour", number>;
+  weights: Partial<Record<Poi["kind"] | "detour", number>>;
   /** Standaardvoorkeuren voor nieuwe gebruikers in deze regio. */
   defaultPrefs: Prefs;
   /** Volgorde waarin de voorkeuren in het menu staan (prominent eerst). */
