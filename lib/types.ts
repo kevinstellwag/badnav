@@ -24,6 +24,9 @@ export interface Prefs {
 export type StopKind =
   | "ferry"
   | "view"
+  | "water"
+  | "nature"
+  | "scenic"
   | "roundabout"
   | "street"
   | "narrow"
@@ -43,6 +46,10 @@ export interface Stop {
   ferryEnd?: LngLat;
   /** "Eigen schuld": naam en reden pas onthullen bij aankomst. */
   hidden?: boolean;
+  /** Naam van water of natuur vlakbij (voor "de pont over de Lek"). */
+  near?: string;
+  /** Interessantheidsscore (hoger = mooier). */
+  score?: number;
 }
 
 export interface LineString {
@@ -101,7 +108,9 @@ export interface Poi {
   /** Voor clusters (rotondes, drempels): hoeveel er in de buurt liggen. */
   density?: number;
   /** Geen OSM-naam? Dan vult de client een vertaalde naam in op basis van deze sleutel. */
-  fallback?: "view" | "peak" | "ferry" | "narrow" | "bumps" | "roundabout" | "roundaboutOne" | "parking";
+  fallback?: "view" | "peak" | "ferry" | "narrow" | "bumps" | "roundabout" | "roundaboutOne" | "parking" | "scenic" | "water" | "nature";
+  /** Extra hint vanuit OSM, bijv. "peak" bij een heuveltop of "river" bij water. */
+  sub?: string;
 }
 
 /** Een tussenpunt zoals OSRM het krijgt; een pont levert er twee op. */
@@ -123,6 +132,21 @@ export interface Plan {
   notes: string[];
   /** Leuke dingen waar je onderweg langs rijdt (zonder te stoppen). */
   sights: Sight[];
+  /** "Via uitzichtpunt X, de pont over de Y en door Z." */
+  story: string;
+  /** Aandeel van de route langs water of groen (0..1). */
+  scenicShare: number;
+  /** Stukken route langs water of groen, voor de kaart. */
+  scenic: LngLat[][];
+}
+
+/** Omgevingsdata rond de route, om schoonheid te scoren. */
+export interface RouteContext {
+  water: LngLat[];
+  nature: LngLat[];
+  industrial: LngLat[];
+  residential: LngLat[];
+  named: { name: string; kind: "water" | "nature"; coord: LngLat }[];
 }
 
 export interface Sight {
@@ -154,14 +178,21 @@ export interface DifficultyLevel {
 
 export const DIFFICULTY: Record<Difficulty, DifficultyLevel> = {
   normal: { min: 0, max: 99, target: 1, stops: 0, kinds: [], prank: false },
-  easy: { min: 1.15, max: 1.25, target: 1.2, stops: 2, kinds: ["view", "ferry"], prank: false },
-  medium: { min: 1.35, max: 1.55, target: 1.45, stops: 3, kinds: ["view", "ferry", "street", "narrow"], prank: false },
+  easy: { min: 1.1, max: 1.3, target: 1.2, stops: 2, kinds: ["view", "ferry", "water", "nature", "scenic"], prank: false },
+  medium: {
+    min: 1.25,
+    max: 1.55,
+    target: 1.4,
+    stops: 3,
+    kinds: ["view", "ferry", "water", "nature", "scenic", "street", "narrow"],
+    prank: false,
+  },
   hard: {
     min: 1.6,
     max: 1.85,
     target: 1.72,
     stops: 4,
-    kinds: ["view", "ferry", "street", "narrow", "roundabout", "bumps"],
+    kinds: ["view", "ferry", "water", "nature", "scenic", "street", "narrow", "roundabout", "bumps"],
     prank: false,
   },
   hardcore: {
@@ -169,7 +200,7 @@ export const DIFFICULTY: Record<Difficulty, DifficultyLevel> = {
     max: 3.2,
     target: 2.05,
     stops: 5,
-    kinds: ["view", "ferry", "street", "narrow", "roundabout", "bumps"],
+    kinds: ["view", "ferry", "water", "nature", "scenic", "street", "narrow", "roundabout", "bumps"],
     prank: true,
   },
 };
@@ -208,5 +239,5 @@ export interface TripReport {
   prankName: string | null;
   endedAt: number;
   /** Wat je onderweg echt tegenkwam (stops en plekken waar je langsreed). */
-  seen: { kind: StopKind; name: string }[];
+  seen: { kind: StopKind; name: string; near?: string }[];
 }
