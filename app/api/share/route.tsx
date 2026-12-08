@@ -17,6 +17,7 @@ interface Body {
   normal: string;
   level: string;
   chips: string[];
+  story?: string;
   footer: string;
   /** Genormaliseerde coördinaten (0..1, y naar beneden). */
   lines: { via: Pt[]; fast: Pt[] };
@@ -26,7 +27,7 @@ interface Body {
 }
 
 const MAP_W = 920;
-const MAP_H = 600;
+const MAP_H = 540;
 const PAD = 46;
 
 const clip = (s: unknown, n: number) => String(s ?? "").slice(0, n);
@@ -113,6 +114,10 @@ export async function POST(req: Request) {
           <div style={{ display: "flex", flex: 1.3, padding: "24px 30px", borderRadius: 26, backgroundColor: "#ffc800", fontSize: 36, fontWeight: 800 }}>{clip(b.via, 40)}</div>
           <div style={{ display: "flex", flex: 1, padding: "24px 30px", borderRadius: 26, border: "3px solid #cbc2b2", color: "#555047", fontSize: 32, fontWeight: 600 }}>{clip(b.normal, 40)}</div>
         </div>
+
+        {b.story ? (
+          <div style={{ display: "flex", margin: "26px 80px 0", fontSize: 32, lineHeight: 1.3, fontWeight: 600, color: "#181714" }}>{clip(b.story, 180)}</div>
+        ) : null}
 
         {/* Highlights */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 14, margin: "26px 80px 0" }}>
