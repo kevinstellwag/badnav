@@ -7,7 +7,7 @@ export interface Highlight {
 }
 
 /** Volgorde waarin highlights getoond worden: het leukste eerst. */
-const ORDER: StopKind[] = ["ferry", "view", "street", "narrow", "bumps", "roundabout", "detour", "loop"];
+const ORDER: StopKind[] = ["ferry", "view", "scenic", "water", "nature", "street", "narrow", "bumps", "roundabout", "detour", "loop"];
 
 /**
  * Wat je onderweg tegenkomt: de stops plus de plekken waar je langs rijdt.
