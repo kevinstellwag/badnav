@@ -1,5 +1,7 @@
 import { along, atDistance, clamp, cumulative, destination, haversine, nearestOnLine, progress, thin } from "./geo";
 import { MESSAGES } from "./i18n";
+import { makeScorer, routeScenery, type Scorer } from "./interest";
+import { buildStory, type StoryItem } from "./story";
 import { detourName, fallbackName, loopName, penaltyName, reasonFor } from "./quips";
 import { regionConfig, regionFromCoord, type RegionConfig } from "./region";
 import {
@@ -11,6 +13,7 @@ import {
   type Plan,
   type Poi,
   type Prefs,
+  type RouteContext,
   type RouteResult,
   type Sight,
   type Stop,
@@ -76,20 +79,21 @@ async function fetchPois(
   radius: number,
   kinds: PoiKind[],
   signal?: AbortSignal,
-): Promise<{ pois: Poi[]; degraded: boolean }> {
-  if (!kinds.length) return { pois: [], degraded: false };
+): Promise<{ pois: Poi[]; degraded: boolean; context: RouteContext | null }> {
+  if (!kinds.length) return { pois: [], degraded: false, context: null };
   try {
     const res = await fetch("/api/pois", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ line: thin(line, 25), radius: Math.round(radius / 250) * 250, kinds }),
+      body: JSON.stringify({ line: thin(line, 25), radius: Math.round(radius / 250) * 250, kinds, context: true }),
       signal,
     });
-    if (!res.ok) return { pois: [], degraded: true };
-    return (await res.json()) as { pois: Poi[]; degraded: boolean };
+    if (!res.ok) return { pois: [], degraded: true, context: null };
+    const j = (await res.json()) as { pois: Poi[]; degraded: boolean; context?: RouteContext | null };
+    return { pois: j.pois ?? [], degraded: j.degraded, context: j.context ?? null };
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
-    return { pois: [], degraded: true };
+    return { pois: [], degraded: true, context: null };
   }
 }
 
@@ -103,6 +107,8 @@ interface Candidate {
   slots: number;
   synthetic: boolean;
   offset?: number;
+  /** Interessantheidsscore. */
+  score: number;
 }
 
 function forwardFerry(start: LngLat, end: LngLat, a: LngLat, b: LngLat): [LngLat, LngLat] {
@@ -135,6 +141,7 @@ function poiToCandidate(start: LngLat, end: LngLat, p: Poi, locale: Locale, rnd:
     extra,
     slots: ferryEnd ? 2 : 1,
     synthetic: false,
+    score: 0,
   };
 }
 
@@ -163,6 +170,7 @@ function syntheticStop(
     slots: 1,
     synthetic: true,
     offset,
+    score: kind === "penalty" ? 0 : 0.5,
   };
 }
 
@@ -200,113 +208,111 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
   const exclude = excludesFor(prefs);
   const notesText = MESSAGES[locale].notes;
 
-  // 1. De normale, snelste route ter vergelijking.
+  // 1. De normale, snelste route: ter vergelijking en als tijdsbudget.
   onStage?.("fastest");
   const fastest = await fetchRoute([start.coord, end.coord], [], signal);
   const line = fastest.geometry.coordinates;
 
-  // "Gewoon snel": geen omwegen, wel je voorkeuren (snelwegen/tol vermijden).
   if (difficulty === "normal") {
     const route = exclude.length ? await fetchRoute([start.coord, end.coord], exclude, signal) : fastest;
-    return { start, end, fastest, worst: route, stops: [], waypoints: [], difficulty, notes: [], sights: [] };
+    return { start, end, fastest, worst: route, stops: [], waypoints: [], difficulty, notes: [], sights: [], story: "", scenicShare: 0, scenic: [] };
   }
 
+  // Budget: hoeveel extra afstand een ViaVia redelijkerwijs mag kosten.
   const targetExtra = fastest.distance * (level.target - 1);
+  const budget = fastest.distance * (level.max - 1) * 1.1;
   const radius = clamp(targetExtra * 0.45, 1500, 15000);
 
-  // 2. Welke soorten POI's? Moeilijkheid bepaalt het menu, voorkeuren schrappen.
+  // 2. Welke soorten? Het niveau bepaalt het menu, de voorkeuren schrappen.
   const kinds = level.kinds.filter((k) => {
     if (k === "ferry") return prefs.ferries;
-    if (k === "view") return prefs.views;
+    if (k === "view" || k === "water" || k === "nature" || k === "scenic") return prefs.views;
     if (k === "roundabout" || k === "street") return prefs.roundabouts;
-    return true; // smalle wegen en drempels horen bij het niveau zelf
+    return true;
   });
-  // Easy: alleen rustige dingen. Zonder uitzichten of ponten blijft er een rustige omweg over.
   const queryKinds: PoiKind[] = [...kinds, ...(level.prank ? (["prank"] as PoiKind[]) : [])];
 
   onStage?.("pois");
-  const { pois, degraded } = await fetchPois(line, radius, queryKinds, signal);
+  const { pois, degraded, context } = await fetchPois(line, radius, queryKinds, signal);
+  const scorer: Scorer = makeScorer(context, region.weights);
 
-  const all = pois.map((p) => poiToCandidate(start.coord, end.coord, p, locale, rnd));
-  const candidates = all.filter((c) => c.stop.kind !== "prank" && c.t > 0.06 && c.t < 0.94 && c.extra > 200);
+  // 3. Kandidaten met een interessantheidsscore.
+  const unnamed = new Set(pois.filter((p) => !p.name).map((p) => p.id));
+  const all = pois.map((p) => {
+    const c = poiToCandidate(start.coord, end.coord, p, locale, rnd);
+    c.score = scorer.stop(p);
+    // Bij ponten en uitzichten: welk water of welke natuur ligt erbij? ("de pont over de Lek")
+    if (p.kind === "ferry" || p.kind === "view" || p.kind === "scenic") c.stop.near = scorer.nearName(c.stop.coord, p.kind === "ferry" ? "water" : undefined, 1500);
+    c.stop.score = Math.round(c.score * 10) / 10;
+    return c;
+  });
+  const candidates = all.filter(
+    (c) => c.stop.kind !== "prank" && c.t > 0.04 && c.t < 0.96 && c.extra > 150 && c.extra < budget * (c.stop.kind === "ferry" ? 1.6 : 1.3),
+  );
 
-  // 3. Tussenstops kiezen.
-  const wantStops = level.stops;
-  const perStop = targetExtra / wantStops;
-  const chosen: Candidate[] = [];
-
-  const score = (c: Candidate) => {
-    const fit = Math.abs(c.extra - perStop) / Math.max(perStop, 1500);
-    const repeat = avoidIds.has(c.stop.id) ? 1.5 : 0;
-    const weight = region.weights[c.stop.kind as PoiKind] ?? 1;
-    const density = c.stop.kind === "bumps" || c.stop.kind === "roundabout" ? -0.05 * Math.min(6, Number(/\d+/.exec(c.stop.name)?.[0] ?? 1)) : 0;
-    return fit - (weight - 1) * 0.5 + repeat + density + rnd() * 0.6;
+  // Wat telt per niveau extra mee: Easy wil uitzicht en natuur, Hard juist het rare spul.
+  const levelBonus = (k: string) => {
+    if (difficulty === "easy") return ["view", "water", "nature", "scenic", "ferry"].includes(k) ? 1.5 : -2;
+    if (difficulty === "medium") return ["street", "narrow", "nature", "scenic"].includes(k) ? 0.8 : 0;
+    return ["narrow", "street", "roundabout", "bumps"].includes(k) ? 1.5 : 0;
   };
 
+  const chosen: Candidate[] = [];
+  const value = (c: Candidate) => {
+    const same = chosen.filter((x) => x.stop.kind === c.stop.kind).length;
+    return (
+      c.score +
+      levelBonus(c.stop.kind) -
+      same * 1.8 - // liever uitzicht + water + pont dan drie keer hetzelfde
+      Math.max(0, c.extra / Math.max(budget, 1) - 0.35) * 3 - // dichtbij de route is fijner
+      (avoidIds.has(c.stop.id) ? 2.5 : 0) +
+      rnd() * 0.8
+    );
+  };
+  // Maximaal twee van een soort, en één pont (Hard en Hardcore: twee).
+  const maxOf = (k: string) => (k === "ferry" ? (difficulty === "hard" || difficulty === "hardcore" ? 2 : 1) : 2);
   const fits = (c: Candidate) =>
     usedSlots(chosen) + c.slots <= MAX_WAYPOINTS &&
-    chosen.every((o) => Math.abs(o.t - c.t) > 0.1 && haversine(o.stop.coord, c.stop.coord) > 1500);
+    chosen.filter((x) => x.stop.kind === c.stop.kind).length < maxOf(c.stop.kind) &&
+    chosen.every((o) => Math.abs(o.t - c.t) > 0.08 && haversine(o.stop.coord, c.stop.coord) > 1200);
+  // Meerdere stops liggen vaak in dezelfde richting; hun omwegen overlappen deels.
+  const extraSoFar = () => chosen.reduce((n, c) => n + c.extra, 0) * 0.7;
 
-  // Pont is verplicht als die gevraagd is en er eentje binnen bereik ligt.
+  // Een gevraagde pont gaat mee als hij binnen het budget past.
   if (prefs.ferries && kinds.includes("ferry")) {
-    const ferry = candidates
-      .filter((c) => c.stop.kind === "ferry" && c.extra < targetExtra * 1.8)
-      .sort((a, b) => score(a) - score(b))[0];
-    if (ferry) chosen.push(ferry);
+    const ferry = candidates.filter((c) => c.stop.kind === "ferry").sort((a, b) => value(b) - value(a))[0];
+    if (ferry && ferry.extra < budget * 1.4) chosen.push(ferry);
   }
 
-  // Hard/Hardcore: liefst minstens één drempelcluster of smalle weg.
-  if (difficulty === "hard" || difficulty === "hardcore") {
-    const rough = candidates
-      .filter((c) => (c.stop.kind === "bumps" || c.stop.kind === "narrow") && fits(c))
-      .sort((a, b) => score(a) - score(b))[0];
-    if (rough) chosen.push(rough);
-  }
-
-  let guard = 0;
-  while (chosen.length < wantStops && usedSlots(chosen) < MAX_WAYPOINTS && guard++ < 12) {
-    const kindsSoFar = new Set(chosen.map((c) => c.stop.kind));
+  // Daarna steeds het mooiste dat nog past.
+  for (let guard = 0; guard < 20 && chosen.length < level.stops; guard++) {
     const pool = candidates
       .filter((c) => !chosen.includes(c) && fits(c))
-      .sort((a, b) => score(a) + (kindsSoFar.has(a.stop.kind) ? 0.5 : 0) - (score(b) + (kindsSoFar.has(b.stop.kind) ? 0.5 : 0)));
+      .filter((c) => extraSoFar() + c.extra * 0.7 <= budget || chosen.length === 0)
+      .filter((c) => c.score >= (chosen.length === 0 ? 0 : 2))
+      .sort((a, b) => value(b) - value(a));
     if (!pool.length) break;
     chosen.push(pool[0]);
   }
 
-  // 4. Aanvullen met berekende omwegen of lussen.
+  // 4. Echt niets gevonden? Dan (en alleen dan) zelf binnendoorwegen kiezen.
   let synthCount = 0;
   const addSynthetic = (kind: "detour" | "loop", offsetScale = 1) => {
     const ts = [0.3, 0.5, 0.7, 0.4, 0.6, 0.2, 0.8];
     const t = ts.find((x) => chosen.every((c) => Math.abs(c.t - x) > 0.1)) ?? 0.5;
-    const remaining = Math.max(perStop, targetExtra - chosen.reduce((n, c) => n + c.extra, 0));
-    const base = kind === "loop" ? Math.min(remaining / 2 / ROAD_FACTOR, 2500) : remaining / 2 / ROAD_FACTOR;
-    const offset = clamp(base * offsetScale, 500, 60000);
+    const remaining = Math.max(targetExtra / level.stops, targetExtra - chosen.reduce((n, c) => n + c.extra, 0));
+    const offset = clamp((remaining / 2 / ROAD_FACTOR) * offsetScale, 500, 60000);
     chosen.push(syntheticStop(kind, line, t, offset, rnd() > 0.5 ? 1 : -1, synthCount++, locale, rnd));
   };
-
   const notes: string[] = [];
   if (degraded) notes.push(notesText.overpassDown);
   else if (queryKinds.length && !candidates.length) notes.push(notesText.nothingFound);
-
   if (chosen.length === 0) {
-    // Niets gevonden: liever een paar kleinere omwegen dan één grote.
-    const n = Math.min(wantStops, 3);
+    const n = Math.min(level.stops, 3);
     for (let i = 0; i < n; i++) addSynthetic("detour", 1 / (n - i));
   }
 
-  const wantedRough = (difficulty === "hard" || difficulty === "hardcore") && !degraded;
-  if (wantedRough && !chosen.some((c) => c.stop.kind === "bumps" || c.stop.kind === "narrow") && usedSlots(chosen) < MAX_WAYPOINTS) {
-    addSynthetic("loop");
-    notes.push(notesText.tagsMissing);
-  }
-  if (region.extraDetour && difficulty !== "easy" && usedSlots(chosen) < MAX_WAYPOINTS && chosen.every((c) => !c.synthetic)) {
-    addSynthetic("detour", 0.6);
-  }
-  if (chosen.reduce((n, c) => n + c.extra, 0) < targetExtra * 0.6 && usedSlots(chosen) < MAX_WAYPOINTS) {
-    addSynthetic("detour");
-  }
-
-  // Hardcore: maximaal één flauwe streek. Een openbare parkeerplaats vlak naast de route.
+  // Hardcore: maximaal één verborgen verrassing, vlak naast de route.
   if (level.prank) {
     const prank = all
       .filter((c) => c.stop.kind === "prank" && c.t > 0.3 && c.t < 0.8 && c.extra < 2500)
@@ -314,21 +320,22 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
     if (prank) chosen.push(prank);
   }
 
-  // 5. Route berekenen en bijsturen tot de moeilijkheid ongeveer klopt.
+  // 5. Route berekenen en bijsturen. Eerst schrappen we het minst mooie als het te lang
+  //    wordt; is het te kort, dan voegen we het volgende mooie toe (nooit zomaar een omweg).
   onStage?.("worst");
-  let best: { route: RouteResult; stops: Candidate[]; diff: number } | null = null;
+  type Attempt = { route: RouteResult; stops: Candidate[]; quality: number; ratio: number; scenery: { share: number; segments: LngLat[][] } };
+  let best: Attempt | null = null;
+  const onlySynthetic = () => chosen.every((c) => c.synthetic || c.stop.kind === "prank");
 
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     const ordered = [...chosen].sort((a, b) => a.t - b.t);
     const wps = waypointsFor(ordered.map((c) => c.stop));
-    const pts: LngLat[] = [start.coord, ...wps.map((w) => w.coord), end.coord];
-
     let route: RouteResult;
     try {
-      route = await fetchRoute(pts, exclude, signal);
+      route = await fetchRoute([start.coord, ...wps.map((w) => w.coord), end.coord], exclude, signal);
     } catch (e) {
       if ((e as Error).name === "AbortError") throw e;
-      // Een POI ligt bijv. op een eiland zonder wegverbinding: laatste weg en opnieuw.
+      // Bijv. een plek op een eiland zonder wegverbinding: de laatste eruit en opnieuw.
       const drop = [...chosen].reverse().find((c) => c.stop.kind !== "ferry") ?? chosen[chosen.length - 1];
       if (chosen.length > 1 && drop) {
         chosen.splice(chosen.indexOf(drop), 1);
@@ -337,7 +344,6 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
       throw e;
     }
 
-    // Gesnapte coördinaten overnemen, zodat pins op de weg staan.
     let k = 1;
     for (const c of ordered) {
       c.stop = { ...c.stop, coord: route.snapped[k++] ?? c.stop.coord };
@@ -345,72 +351,117 @@ export async function planWorstRoute(input: PlanInput): Promise<Plan> {
     }
 
     const ratio = route.duration / Math.max(fastest.duration, 1);
-    const inRange = ratio >= level.min && ratio <= level.max;
-    const diff = inRange ? 0 : Math.abs(ratio - level.target);
-    if (!best || diff < best.diff) best = { route, stops: ordered, diff };
-    if (inRange) break;
+    const scenery = routeScenery(route, scorer);
+    const quality =
+      ordered.reduce((n, c) => n + c.score, 0) +
+      scenery.share * 8 -
+      Math.max(0, ratio - level.max) * 12 -
+      // Hard en Hardcore beloven avontuur: te kort telt daar zwaar.
+      Math.max(0, level.min - ratio) * (difficulty === "hard" || difficulty === "hardcore" ? 30 : 8);
+    if (!best || quality > best.quality) best = { route, stops: ordered, quality, ratio, scenery };
 
-    const synth = chosen.filter((c) => c.synthetic && c.stop.kind === "detour");
-    const adjustable = chosen.filter((c) => c.stop.kind !== "ferry" && c.stop.kind !== "prank");
-    if (ratio < level.min) {
-      const scale = clamp((level.target - 1) / Math.max(ratio - 1, 0.05), 1.2, 3);
-      if (synth.length) {
-        for (const s of synth) {
-          chosen[chosen.indexOf(s)] = syntheticStop("detour", line, s.t, (s.offset ?? 1000) * scale, rnd() > 0.5 ? 1 : -1, synthCount++, locale, rnd);
-        }
-      } else if (usedSlots(chosen) < MAX_WAYPOINTS) {
-        addSynthetic("detour", scale * 0.6);
-      } else {
-        const smallest = [...adjustable].sort((a, b) => a.extra - b.extra)[0];
-        if (!smallest) break;
-        chosen.splice(chosen.indexOf(smallest), 1);
-        addSynthetic("detour", scale);
-      }
-    } else {
-      const scale = clamp((level.target - 1) / Math.max(ratio - 1, 0.01), 0.25, 0.85);
-      if (synth.length) {
-        for (const s of synth) {
+    const removable = chosen.filter((c) => c.stop.kind !== "ferry" && c.stop.kind !== "prank");
+    if (ratio > level.max * 1.03 && removable.length > (onlySynthetic() ? 0 : 1)) {
+      if (onlySynthetic()) {
+        // Alleen eigen omwegen: maak ze korter.
+        const scale = clamp((level.target - 1) / Math.max(ratio - 1, 0.01), 0.25, 0.85);
+        for (const s of chosen.filter((c) => c.synthetic)) {
           chosen[chosen.indexOf(s)] = syntheticStop("detour", line, s.t, Math.max(400, (s.offset ?? 1000) * scale), rnd() > 0.5 ? 1 : -1, synthCount++, locale, rnd);
         }
-      } else if (adjustable.length > 1) {
-        const biggest = [...adjustable].sort((a, b) => b.extra - a.extra)[0];
-        chosen.splice(chosen.indexOf(biggest), 1);
-      } else if (adjustable.length === 1) {
-        const cur = adjustable[0];
-        const alt = candidates
-          .filter((c) => c !== cur && !chosen.includes(c) && c.extra < cur.extra * scale * 1.2)
-          .sort((a, b) => b.extra - a.extra)[0];
-        if (!alt) break;
-        chosen[chosen.indexOf(cur)] = alt;
-      } else break;
+      } else {
+        // Het minst mooie per extra kilometer gaat eruit.
+        const worstValue = [...removable].sort((a, b) => a.score / Math.max(a.extra, 300) - b.score / Math.max(b.extra, 300))[0];
+        chosen.splice(chosen.indexOf(worstValue), 1);
+      }
+      continue;
     }
+    if (ratio < level.min) {
+      if (onlySynthetic()) {
+        const scale = clamp((level.target - 1) / Math.max(ratio - 1, 0.05), 1.2, 3);
+        for (const s of chosen.filter((c) => c.synthetic)) {
+          chosen[chosen.indexOf(s)] = syntheticStop("detour", line, s.t, (s.offset ?? 1000) * scale, rnd() > 0.5 ? 1 : -1, synthCount++, locale, rnd);
+        }
+        continue;
+      }
+      // Nog ruimte: het volgende mooie dat past, mag erbij.
+      const next = candidates
+        .filter((c) => usedSlots(chosen) < MAX_WAYPOINTS && !chosen.includes(c) && fits(c) && c.score >= 2.5)
+        .sort((a, b) => value(b) - value(a))[0];
+      if (next) {
+        chosen.push(next);
+        continue;
+      }
+      // Er zit al een eigen binnendoorweg in: die mag ruimer.
+      const own = chosen.find((c) => c.synthetic);
+      if (own && (difficulty === "hard" || difficulty === "hardcore")) {
+        const scale = clamp(1 + (level.target - ratio) / Math.max(ratio - 1, 0.1), 1.2, 3);
+        chosen[chosen.indexOf(own)] = syntheticStop("detour", line, own.t, (own.offset ?? 1000) * scale, rnd() > 0.5 ? 1 : -1, synthCount++, locale, rnd);
+        continue;
+      }
+      // Hard en Hardcore draaien om avontuur: dan mag er nog een binnendoorweg bij.
+      if ((difficulty === "hard" || difficulty === "hardcore") && !chosen.some((c) => c.synthetic)) {
+        // Geen plek meer? Dan maakt de minst bijzondere stop plaats.
+        if (usedSlots(chosen) >= MAX_WAYPOINTS) {
+          const weakest = removable.sort((a, b) => a.score - b.score)[0];
+          if (!weakest) break;
+          chosen.splice(chosen.indexOf(weakest), 1);
+        }
+        const gap = (level.target - ratio) * fastest.distance;
+        const t = [0.5, 0.35, 0.65, 0.25, 0.75].find((x) => chosen.every((c) => Math.abs(c.t - x) > 0.1)) ?? 0.5;
+        chosen.push(syntheticStop("detour", line, t, clamp(gap / 2 / ROAD_FACTOR, 500, 40000), rnd() > 0.5 ? 1 : -1, synthCount++, locale, rnd));
+        continue;
+      }
+    }
+    break;
   }
 
-  if (!best) throw new Error(locale === "nl" ? "Zelfs de slechtste route bleek onvindbaar." : "Even the worst route couldn't be found.");
+  if (!best) throw new Error(locale === "nl" ? "Hier vonden we even geen route." : "Couldn't find a route here.");
 
   const stops = best.stops.map((c) => c.stop);
   const worst = best.route;
   if (prefs.ferries && kinds.includes("ferry") && !degraded && candidates.length && !stops.some((s) => s.kind === "ferry"))
     notes.push(notesText.noFerry);
   if (exclude.length && worst.excluded.length < exclude.length) notes.push(notesText.excludeIgnored);
-  const ratio = worst.duration / Math.max(fastest.duration, 1);
-  if (ratio < level.min - 0.05) notes.push(notesText.notWorseEnough);
+  if (best.ratio < level.min - 0.1 && !onlySynthetic()) notes.push(notesText.notWorseEnough);
 
-  // Onderweg: gevonden plekken die niet als stop gekozen zijn, maar wel vlak langs de route liggen.
+  // 6. Onderweg: mooie plekken vlak langs de route, de mooiste eerst.
   const used = new Set(stops.map((s) => s.id));
   const worstLine = worst.geometry.coordinates;
   const worstAcc = cumulative(worstLine);
   const sights: Sight[] = [];
-  for (const c of all) {
-    if (used.has(c.stop.id) || c.stop.kind === "prank") continue;
+  for (const c of [...all].sort((a, b) => b.score - a.score)) {
+    if (used.has(c.stop.id) || c.stop.kind === "prank" || c.score < 2) continue;
     const near = nearestOnLine(worstLine, worstAcc, c.stop.coord);
     if (near.distance > 150) continue;
     if (sights.some((s) => haversine(s.coord, c.stop.coord) < 300)) continue;
     sights.push({ id: c.stop.id, kind: c.stop.kind as Sight["kind"], name: c.stop.name, coord: c.stop.coord, along: near.along });
+    if (sights.length >= 12) break;
   }
   sights.sort((a, b) => a.along - b.along);
 
-  return { start, end, fastest, worst, stops, waypoints: waypointsFor(stops), difficulty, notes, sights: sights.slice(0, 12) };
+  // 7. Het verhaal van de route, in rijvolgorde.
+  const storyItems: (StoryItem & { along: number })[] = [
+    ...stops
+      .filter((s) => !s.hidden && s.kind !== "penalty")
+      .map((s) => ({ kind: s.kind, name: unnamed.has(s.id) ? "" : s.name, near: s.near, along: nearestOnLine(worstLine, worstAcc, s.coord).along })),
+    ...sights.filter((s) => s.kind !== "roundabout" && s.kind !== "bumps").slice(0, 4).map((s) => ({ kind: s.kind, name: unnamed.has(s.id) ? "" : s.name, along: s.along })),
+  ].sort((a, b) => a.along - b.along);
+  const story = buildStory(storyItems, locale);
+
+  return {
+    start,
+    end,
+    fastest,
+    worst,
+    stops,
+    waypoints: waypointsFor(stops),
+    difficulty,
+    notes,
+    sights,
+    story,
+    scenicShare: best.scenery.share,
+    scenic: best.scenery.segments,
+  };
 }
 
 /* --------------------------------------------- Hulpfuncties voor navigatie */
