@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import { NL, parseSituations } from "@/lib/ndw";
+import { NL, parseSituations, type ParseStats } from "@/lib/ndw";
 import type { LngLat, TrafficEvent, TrafficKind } from "@/lib/types";
 
 /**
@@ -16,7 +16,7 @@ export const maxDuration = 20;
 const SOURCE = "https://opendata.ndw.nu/actueel_beeld.xml.gz";
 const TTL_MS = 90_000;
 
-type Cache = { at: number; events: TrafficEvent[] } | null;
+type Cache = { at: number; events: TrafficEvent[]; stats: ParseStats; bytes: number } | null;
 const g = globalThis as unknown as { __ndw?: Cache; __ndwLoading?: Promise<TrafficEvent[]> | null };
 
 async function load(): Promise<TrafficEvent[]> {
@@ -30,8 +30,9 @@ async function load(): Promise<TrafficEvent[]> {
       const buf = Buffer.from(await res.arrayBuffer());
       // Soms pakt fetch het al uit (Content-Encoding), soms niet: kijk naar de gzip-handtekening.
       const xml = (buf[0] === 0x1f && buf[1] === 0x8b ? gunzipSync(buf) : buf).toString("utf8");
-      const events = parseSituations(xml);
-      g.__ndw = { at: Date.now(), events };
+      const stats: ParseStats = { records: 0, byType: {}, inactive: 0, noCoordinates: 0, kept: 0 };
+      const events = parseSituations(xml, Date.now(), stats);
+      g.__ndw = { at: Date.now(), events, stats, bytes: xml.length };
       return events;
     } catch (e) {
       // Oude gegevens (tot 15 minuten) zijn beter dan niks.
@@ -46,6 +47,28 @@ async function load(): Promise<TrafficEvent[]> {
 
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
+
+  // Controle: /api/traffic?stats=1 laat zien wat er uit het NDW-bestand kwam.
+  if (q.has("stats")) {
+    try {
+      const events = await load();
+      const c = g.__ndw;
+      const perKind: Record<string, number> = {};
+      for (const e of events) perKind[e.kind] = (perKind[e.kind] ?? 0) + 1;
+      return Response.json({
+        ok: true,
+        fetchedAt: c ? new Date(c.at).toISOString() : null,
+        xmlChars: c?.bytes ?? null,
+        parsed: c?.stats ?? null,
+        perKind,
+        withLine: events.filter((e) => e.line).length,
+        example: events.find((e) => e.kind === "jam") ?? events[0] ?? null,
+      });
+    } catch (e) {
+      return Response.json({ ok: false, error: String((e as Error).message ?? e) }, { status: 502 });
+    }
+  }
+
   const b = (q.get("bbox") ?? "").split(",").map(Number);
   if (b.length !== 4 || b.some((x) => !Number.isFinite(x))) return Response.json({ error: "bbox" }, { status: 400 });
   const [minLon, minLat, maxLon, maxLat] = b;
