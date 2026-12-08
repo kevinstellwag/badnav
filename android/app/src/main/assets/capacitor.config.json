@@ -1,0 +1,21 @@
+{
+	"appId": "nl.deslechtsteroute.app",
+	"appName": "De Slechtste Route",
+	"webDir": "native-shell",
+	"server": {
+		"url": "https://de-slechtste-route.vercel.app",
+		"cleartext": false,
+		"errorPath": "error.html"
+	},
+	"android": {
+		"useLegacyBridge": true
+	},
+	"ios": {
+		"contentInset": "never"
+	},
+	"plugins": {
+		"StatusBar": {
+			"overlaysWebView": true
+		}
+	}
+}
