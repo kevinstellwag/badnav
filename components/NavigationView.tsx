@@ -1,6 +1,7 @@
 "use client";
 
 import { buildStory } from "@/lib/story";
+import TrafficIcon from "./TrafficIcon";
 import {
   ArrowUp,
   ArrowUpLeft,
@@ -378,7 +379,13 @@ export default function NavigationView({
           </button>
         )}
 
-        <div className="mt-2 flex gap-2">
+        <div className="mt-2 flex flex-wrap gap-2">
+          {nav.trafficAhead && nav.trafficAhead.dist < 8000 && (
+            <span className="pop-in tnum flex items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 text-[12.5px] font-bold text-white shadow-lg">
+              <TrafficIcon kind={nav.trafficAhead.kind} size={14} />
+              {t.traffic.banner(nav.trafficAhead.kind, dist(nav.trafficAhead.dist), nav.trafficAhead.delay >= 60 ? dur(nav.trafficAhead.delay) : "")}
+            </span>
+          )}
           {simulate && (
             <span className="rounded-full bg-amber-400/95 px-2.5 py-1 text-[11px] font-semibold text-ink-900 shadow">{t.nav.sim}</span>
           )}

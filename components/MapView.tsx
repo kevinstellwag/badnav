@@ -8,7 +8,7 @@ import type { NavAnchor } from "@/hooks/useNavigation";
 import { loadExplored, onExploredChange } from "@/lib/explore";
 import { buildStyle, FALLBACK_STYLES, routeColors, type MapTheme } from "@/lib/mapstyle";
 import { hasPattern, renderPattern } from "@/lib/patterns";
-import type { LngLat, Plan, RouteResult, Stop } from "@/lib/types";
+import type { LngLat, Plan, RouteResult, Stop, TrafficEvent, TrafficKind } from "@/lib/types";
 import { vehicleSvg, type VehicleId } from "@/lib/vehicles";
 
 type Theme = "light" | "dark";
@@ -37,6 +37,8 @@ export interface NavView {
   next: number;
   distToNext: number;
   following: boolean;
+  /** Ververste verkeersmeldingen tijdens het rijden. */
+  traffic?: TrafficEvent[] | null;
   /** Ophogen = toon het hele resterende stuk route. */
   overviewKey: number;
   /** Ruimte voor de navigatiekaart (boven) en balk (onder). */
@@ -55,7 +57,15 @@ interface Props {
   onSelectStop: (id: string) => void;
   /** Ruimte die de zoekpil (boven) en bottom sheet (onder) innemen. */
   padding: { top: number; bottom: number };
-  labels: { delta: string; fastest: string; ferry: string; kinds: Record<Stop["kind"], string> };
+  labels: {
+    delta: string;
+    fastest: string;
+    ferry: string;
+    kinds: Record<Stop["kind"], string>;
+    traffic: Record<TrafficKind, string>;
+    /** Labeltjes bij de belangrijkste files ("File +12 min"). */
+    jams: { coord: LngLat; text: string }[];
+  };
   nav: NavView | null;
   onUserPan: () => void;
 }
@@ -128,6 +138,22 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     return { top, bottom, left: side, right: side + 52 };
   }, []);
 
+  /** Verkeersmeldingen: tijdens het rijden de verse, anders die van het plan. */
+  const syncTraffic = useCallback(() => {
+    const map = mapRef.current;
+    const src = map?.getSource("traffic") as GeoJSONSource | undefined;
+    if (!src) return;
+    const events = navRef.current?.traffic ?? planRef.current?.traffic?.events ?? [];
+    src.setData({
+      type: "FeatureCollection",
+      features: events.map((e) => ({
+        type: "Feature" as const,
+        properties: { kind: e.kind },
+        geometry: e.line && e.line.length >= 2 ? { type: "LineString" as const, coordinates: e.line } : { type: "Point" as const, coordinates: e.point },
+      })),
+    });
+  }, []);
+
   const syncData = useCallback(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded.current) return;
@@ -139,12 +165,14 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       fastest?.setData(EMPTY);
       (map.getSource("scenic") as GeoJSONSource | undefined)?.setData(EMPTY);
       worst?.setData({ type: "Feature", properties: {}, geometry: n.route.geometry });
+      syncTraffic();
       if (map.getLayer("dsr-buildings")) map.setLayoutProperty("dsr-buildings", "visibility", "visible");
       return;
     }
     const rc = routeColors(mapThemeRef.current, themeRef.current === "dark");
     fastest?.setData(p && p.difficulty !== "normal" ? { type: "Feature", properties: {}, geometry: p.fastest.geometry } : EMPTY);
     worst?.setData(p ? { type: "Feature", properties: {}, geometry: p.worst.geometry } : EMPTY);
+    syncTraffic();
     // Mooie stukken (langs water en groen) krijgen een groene gloed onder de route.
     (map.getSource("scenic") as GeoJSONSource | undefined)?.setData(
       p && p.scenic?.length ? { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: p.scenic } } : EMPTY,
@@ -170,6 +198,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     if (!map.getSource("worst")) map.addSource("worst", { type: "geojson", data: EMPTY, lineMetrics: true });
     if (!map.getSource("maneuver")) map.addSource("maneuver", { type: "geojson", data: EMPTY });
     if (!map.getSource("scenic")) map.addSource("scenic", { type: "geojson", data: EMPTY });
+    if (!map.getSource("traffic")) map.addSource("traffic", { type: "geojson", data: EMPTY });
 
     // 3D-gebouwen voor de navigatiestand, als de stijl ze nog niet heeft.
     const hasExtrusion = style.layers?.some((l) => l.type === "fill-extrusion");
@@ -273,6 +302,53 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         beforeId,
       );
     }
+    // Actuele files en afsluitingen (NDW), boven de routes.
+    const trafficColor = [
+      "match",
+      ["get", "kind"],
+      "jam", "#d4261c",
+      "accident", "#d4261c",
+      "closure", "#7d0f0a",
+      "slow", "#f08a24",
+      "#e8a33a",
+    ] as never;
+    map.addLayer(
+      {
+        id: "traffic-casing",
+        type: "line",
+        source: "traffic",
+        filter: ["==", ["geometry-type"], "LineString"],
+        layout: round,
+        paint: { "line-color": dark ? "#181714" : "#ffffff", "line-width": w(4, 9), "line-opacity": 0.9 },
+      },
+      beforeId,
+    );
+    map.addLayer(
+      {
+        id: "traffic-line",
+        type: "line",
+        source: "traffic",
+        filter: ["==", ["geometry-type"], "LineString"],
+        layout: round,
+        paint: { "line-color": trafficColor, "line-width": w(2.2, 5.5) },
+      },
+      beforeId,
+    );
+    map.addLayer(
+      {
+        id: "traffic-point",
+        type: "circle",
+        source: "traffic",
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-color": trafficColor,
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 3.5, 15, 7] as never,
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2,
+        },
+      },
+      beforeId,
+    );
     // Afslagpijl: witte lijn met donkere rand, boven de route.
     map.addLayer({
       id: "maneuver-casing",
@@ -290,6 +366,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     });
     syncData();
   }, [syncData]);
+
+  // Ververste verkeersmeldingen tijdens het rijden.
+  const navTraffic = nav?.traffic;
+  useEffect(() => {
+    if (styleLoaded.current) syncTraffic();
+  }, [navTraffic, syncTraffic]);
 
   const applyStyle = useCallback((t: Theme, idx: number) => {
     const map = mapRef.current;
@@ -663,9 +745,20 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       }
     }
 
+    if (plan && !inNav) {
+      // Labeltjes bij de grootste files.
+      for (const j of labels.jams) {
+        add(
+          el("pointer-events-none whitespace-nowrap rounded-md bg-danger px-1.5 py-0.5 text-[11px] font-bold text-white shadow-md tnum", j.text),
+          j.coord,
+          { anchor: "bottom", offset: [0, -6] },
+        );
+      }
+    }
+
     if (plan && !inNav && plan.difficulty !== "normal") {
       // Badge met de vertraging, zo ver mogelijk van de pins.
-      const avoid = [...plan.stops.map((s) => s.coord), plan.start.coord, plan.end.coord];
+      const avoid = [...plan.stops.map((s) => s.coord), plan.start.coord, plan.end.coord, ...labels.jams.map((j) => j.coord)];
       const mid = [0.5, 0.4, 0.6, 0.3, 0.7]
         .map((t) => along(plan.worst.geometry.coordinates, t).point)
         .map((pt) => ({ pt, d: Math.min(...avoid.map((a) => haversine(a, pt))) }))
@@ -678,18 +771,20 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         mid,
         { anchor: "bottom", offset: [0, -10] },
       );
-      add(
-        el(
-          "pointer-events-none whitespace-nowrap rounded-md bg-ink-50/95 px-2 py-0.5 text-[11px] font-semibold text-ink-600 shadow ring-1 ring-ink-300 tnum dark:bg-ink-800/95 dark:text-ink-300 dark:ring-ink-600",
-          labels.fastest,
-        ),
-        // Weg van de vertragingsbadge en de pins, zodat niets overlapt.
-        [0.5, 0.35, 0.65, 0.25, 0.75]
-          .map((t) => along(plan.fastest.geometry.coordinates, t).point)
-          .map((pt) => ({ pt, d: Math.min(...[...avoid, mid].map((a) => haversine(a, pt))) }))
-          .sort((a, b) => b.d - a.d)[0].pt,
-        { anchor: "top", offset: [0, 8] },
-      );
+      if (labels.fastest) {
+        add(
+          el(
+            "pointer-events-none whitespace-nowrap rounded-md bg-ink-50/95 px-2 py-0.5 text-[11px] font-semibold text-ink-600 shadow ring-1 ring-ink-300 tnum dark:bg-ink-800/95 dark:text-ink-300 dark:ring-ink-600",
+            labels.fastest,
+          ),
+          // Weg van de vertragingsbadge en de pins, zodat niets overlapt.
+          [0.5, 0.35, 0.65, 0.25, 0.75]
+            .map((t) => along(plan.fastest.geometry.coordinates, t).point)
+            .map((pt) => ({ pt, d: Math.min(...[...avoid, mid].map((a) => haversine(a, pt))) }))
+            .sort((a, b) => b.d - a.d)[0].pt,
+          { anchor: "top", offset: [0, 8] },
+        );
+      }
     }
 
     // Tussenstops als ruitvormig verkeersbordje: geel met zwarte rand.

@@ -15,6 +15,8 @@ import { useNavigation } from "@/hooks/useNavigation";
 import { appleMapsUrl, googleMapsUrl, stopsToWaypoints } from "@/lib/deeplinks";
 import { exploredKm, onExploredChange, recordPosition } from "@/lib/explore";
 import { highlightsOf, highlightSummary } from "@/lib/highlights";
+import { mainHit } from "@/lib/traffic";
+import TrafficIcon from "./TrafficIcon";
 import { useI18n } from "@/lib/i18n";
 import { MAP_THEMES, type MapTheme } from "@/lib/mapstyle";
 import { THEME_VEHICLE, VEHICLES, type VehicleId } from "@/lib/vehicles";
@@ -355,8 +357,8 @@ export default function App() {
       }).toString();
     const body = {
       title: `${plan.start.label} → ${plan.end.label}`,
-      via: `ViaVia · ${dur(plan.worst.duration)} · ${dist(plan.worst.distance)}`,
-      normal: `${t.sheet.fastest} · ${dur(plan.fastest.duration)}`,
+      via: `ViaVia · ${dur(plan.worst.duration + (plan.traffic?.viaDelay ?? 0))} · ${dist(plan.worst.distance)}`,
+      normal: `${t.sheet.fastest} · ${dur(plan.fastest.duration + (plan.traffic?.fastestDelay ?? 0))}`,
       level: t.difficulty[plan.difficulty].label,
       chips: [
         ...hl.slice(0, 4).map((h) => t.via.count(h.kind, h.count)),
@@ -369,7 +371,7 @@ export default function App() {
       start: norm(plan.start.coord),
       end: norm(plan.end.coord),
     };
-    const text = t.via.shareText(plan.start.label, plan.end.label, plan.story || summary, dur(plan.worst.duration), dur(plan.fastest.duration), link);
+    const text = t.via.shareText(plan.start.label, plan.end.label, plan.story || summary, dur(plan.worst.duration + (plan.traffic?.viaDelay ?? 0)), dur(plan.fastest.duration + (plan.traffic?.fastestDelay ?? 0)), link);
     const res = await shareImage(
       "/api/share",
       text,
@@ -389,8 +391,29 @@ export default function App() {
   /* ---------------------------------------------------------- Kaartlabels */
   const mapLabels = useMemo(
     () => ({
-      delta: plan ? `+${dur(Math.max(0, plan.worst.duration - plan.fastest.duration))}` : "",
-      fastest: plan ? `${t.sheet.fastest} · ${dur(plan.fastest.duration)}` : "",
+      delta: plan
+        ? (() => {
+            const d = plan.worst.duration + (plan.traffic?.viaDelay ?? 0) - plan.fastest.duration - (plan.traffic?.fastestDelay ?? 0);
+            return d < -60 ? `−${dur(-d)}` : `+${dur(Math.max(0, d))}`;
+          })()
+        : "",
+      // Staat er een file-labeltje op de normale route, dan zegt dat genoeg (en voorkomt het overlap).
+      fastest:
+        plan && !plan.traffic?.fastest.some((h) => h.delay >= 60 || h.kind === "closure" || h.kind === "accident")
+          ? `${t.sheet.fastest} · ${dur(plan.fastest.duration)}`
+          : "",
+      traffic: t.traffic.kinds,
+      jams: (() => {
+        const tr = plan?.traffic;
+        if (!tr) return [];
+        const seen = new Set<string>();
+        return [...tr.fastest, ...tr.via]
+          .filter((h) => (h.kind === "jam" || h.kind === "slow" ? h.delay >= 60 : h.kind === "closure" || h.kind === "accident"))
+          .filter((h) => !seen.has(h.id) && seen.add(h.id))
+          .sort((a, b) => b.delay - a.delay)
+          .slice(0, 3)
+          .map((h) => ({ coord: h.point, text: h.delay >= 60 ? `${t.traffic.kinds[h.kind]} +${dur(h.delay)}` : t.traffic.kinds[h.kind] }));
+      })(),
       ferry: t.kinds.ferry,
       kinds: t.kinds,
     }),
@@ -426,17 +449,29 @@ export default function App() {
       </ul>
     );
   } else if (status === "done" && plan) {
-    const extra = Math.max(0, plan.worst.duration - plan.fastest.duration);
+    // Met actuele files meegerekend (alleen Nederland).
+    const tr = plan.traffic;
+    const viaTotal = plan.worst.duration + (tr?.viaDelay ?? 0);
+    const fastTotal = plan.fastest.duration + (tr?.fastestDelay ?? 0);
+    const extra = Math.max(0, viaTotal - fastTotal);
+    const fasterToday = viaTotal < fastTotal - 60;
+    const jamFast = tr ? mainHit(tr.fastest.filter((h) => h.kind !== "roadworks" || h.delay > 0)) : null;
+    const jamVia = tr ? mainHit(tr.via.filter((h) => h.kind !== "roadworks" || h.delay > 0)) : null;
+    const hitText = (h: NonNullable<typeof jamFast>) => `${t.traffic.what(h.kind, h.road)}${h.delay >= 60 ? ` · +${dur(h.delay)}` : ""}`;
     const hl = highlightsOf(plan);
     header = (
       <div className="pb-4">
         <div className="flex items-baseline justify-between gap-3">
-          <p className="tnum text-[20px] font-extrabold leading-tight tracking-tight">{t.via.headline(dur(plan.worst.duration))}</p>
+          <p className="tnum text-[20px] font-extrabold leading-tight tracking-tight">{t.via.headline(dur(viaTotal))}</p>
           <span className="shrink-0 rounded-md bg-ink-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ink-600 dark:bg-ink-800 dark:text-ink-300">
             {t.difficulty[plan.difficulty].label}
           </span>
         </div>
-        <p className="tnum mt-0.5 text-[13px] text-ink-500 dark:text-ink-400">{t.via.vsNormal(dur(extra), dist(plan.worst.distance))}</p>
+        {fasterToday ? (
+          <p className="tnum mt-0.5 text-[13px] font-semibold text-emerald-700 dark:text-emerald-400">{t.traffic.faster(dur(fastTotal - viaTotal))}</p>
+        ) : (
+          <p className="tnum mt-0.5 text-[13px] text-ink-500 dark:text-ink-400">{t.via.vsNormal(dur(extra), dist(plan.worst.distance))}</p>
+        )}
 
         {/* Het verhaal van de route: waarom deze rit de moeite waard is. */}
         {plan.story && <p className="mt-2.5 text-[15px] font-medium leading-snug text-ink-800 dark:text-ink-100">{plan.story}</p>}
@@ -462,6 +497,33 @@ export default function App() {
           </ul>
         ) : (
           <p className="mt-3 text-[13px] text-ink-500 dark:text-ink-400">{t.via.noHighlights}</p>
+        )}
+
+        {/* Actuele files: op de normale route en (hopelijk niet) op de ViaVia. */}
+        {(jamFast || jamVia) && (
+          <div className="mt-3 space-y-1 rounded-2xl bg-danger/[0.07] px-3 py-2.5 text-[13px] leading-snug dark:bg-danger/15">
+            {jamFast && (
+              <p className="flex items-center gap-2 text-ink-800 dark:text-ink-100">
+                <TrafficIcon kind={jamFast.kind} size={15} className="shrink-0 text-danger" />
+                <span className="tnum">
+                  <span className="text-ink-500 dark:text-ink-400">{t.traffic.onNormal}: </span>
+                  <span className="font-semibold">{hitText(jamFast)}</span>
+                </span>
+              </p>
+            )}
+            {jamVia ? (
+              <p className="flex items-center gap-2 text-ink-800 dark:text-ink-100">
+                <TrafficIcon kind={jamVia.kind} size={15} className="shrink-0 text-danger" />
+                <span className="tnum">
+                  <span className="text-ink-500 dark:text-ink-400">{t.traffic.onVia}: </span>
+                  <span className="font-semibold">{hitText(jamVia)}</span>
+                </span>
+              </p>
+            ) : (
+              <p className="pl-[23px] font-medium text-emerald-700 dark:text-emerald-400">{t.traffic.clearVia}</p>
+            )}
+            <p className="pl-[23px] text-[11px] text-ink-400">{t.traffic.source}</p>
+          </div>
         )}
 
         <div className="mt-3 flex gap-2">
@@ -492,7 +554,10 @@ export default function App() {
           }}
           className="mt-2 flex h-11 w-full items-center justify-between rounded-2xl px-4 text-[14px] font-semibold text-ink-600 ring-1 ring-ink-200 transition hover:bg-ink-50 active:scale-[0.99] dark:text-ink-300 dark:ring-ink-700 dark:hover:bg-ink-800"
         >
-          <span className="tnum">{t.via.orNormal(dur(plan.fastest.duration))}</span>
+          <span className="tnum">
+            {t.via.orNormal(dur(fastTotal))}
+            {(tr?.fastestDelay ?? 0) >= 60 && <span className="ml-1.5 text-danger">{t.traffic.jamDelay(dur(tr!.fastestDelay))}</span>}
+          </span>
           <ChevronRight size={17} className="text-ink-400" />
         </button>
       </div>
@@ -698,6 +763,7 @@ export default function App() {
                 next: nav.progress?.next ?? -1,
                 distToNext: nav.progress?.distToNext ?? Infinity,
                 following: nav.following,
+                traffic: nav.traffic,
                 overviewKey,
                 insets: navInsets,
               }
