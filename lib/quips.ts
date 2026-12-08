@@ -14,6 +14,21 @@ const REASONS: Record<Locale, Record<StopKind, Reason[]>> = {
       () => "Even uitstappen, uitwaaien en vaststellen dat je te laat bent.",
       () => "Nederlands enige vorm van cruise die je per ongeluk boekt.",
     ],
+    water: [
+      (n) => `Langs ${n}. Water maakt elke rit beter, dat is gewoon wetenschap.`,
+      () => "Een stuk langs het water. Raampje open mag.",
+      (n) => `${n}. Er zijn slechtere uitzichten tijdens het rijden.`,
+    ],
+    nature: [
+      (n) => `Door ${n}. Bomen, rust en geen enkel bedrijventerrein.`,
+      () => "Een stuk door het groen. Je hoeft er niets voor te doen, alleen kijken.",
+      (n) => `${n}: de reden dat je niet over de snelweg ging.`,
+    ],
+    scenic: [
+      (n) => `${n} staat in de kaartdata als mooie weg. Wij geloven ze.`,
+      () => "Officieel een mooie weg. Rij hem dan ook rustig.",
+      () => "Iemand vond deze weg zo mooi dat hij het in OpenStreetMap heeft gezet.",
+    ],
     view: [
       () => "Je kijkt de hele dag al naar een scherm. Kijk nu even naar een weiland.",
       (n) => `${n}. Iemand heeft hier ooit een bankje neergezet. Dat moet je respecteren.`,
@@ -64,6 +79,21 @@ const REASONS: Record<Locale, Record<StopKind, Reason[]>> = {
       () => "Nothing says ‘in a hurry’ like waiting for a boat that leaves every fifteen minutes.",
       () => "A bridge would have been faster. Which is exactly why we didn't.",
       () => "A brief, unscheduled cruise. You're welcome.",
+    ],
+    water: [
+      (n) => `Along ${n}. Water improves any drive. That's just science.`,
+      () => "A stretch by the water. Window down is allowed.",
+      (n) => `${n}. There are worse views from a driver's seat.`,
+    ],
+    nature: [
+      (n) => `Through ${n}. Trees, quiet, and not a single business park.`,
+      () => "A stretch through the green. No effort required, just look.",
+      (n) => `${n}: the reason you didn't take the motorway.`,
+    ],
+    scenic: [
+      (n) => `${n} is tagged as a scenic road in the map data. We believe them.`,
+      () => "Officially a scenic road. So take it easy.",
+      () => "Someone liked this road enough to mark it scenic in OpenStreetMap.",
     ],
     view: [
       () => "You've been staring at a screen all day. Stare at a field for a change.",
@@ -131,11 +161,14 @@ const PENALTY_NAMES: Record<Locale, string[]> = {
 };
 
 /** Namen voor tussenstops zonder OSM-naam. */
-const FALLBACK_NAMES: Record<Locale, Record<"view" | "peak" | "ferry" | "narrow" | "bumps" | "roundabout" | "roundaboutOne" | "parking", (n?: number) => string>> = {
+const FALLBACK_NAMES: Record<Locale, Record<"view" | "peak" | "ferry" | "scenic" | "water" | "nature" | "narrow" | "bumps" | "roundabout" | "roundaboutOne" | "parking", (n?: number) => string>> = {
   nl: {
     view: () => "Naamloos uitzichtpunt",
     peak: () => "Een heuvel (echt waar)",
     ferry: () => "Naamloos pontje",
+    scenic: () => "Mooie binnenweg",
+    water: () => "Stukje water",
+    nature: () => "Stukje natuur",
     narrow: () => "Smal weggetje",
     bumps: (n) => `Drempelparadijs (${n ?? 1})`,
     roundabout: (n) => `Rotondecluster (${n ?? 1} stuks)`,
@@ -146,6 +179,9 @@ const FALLBACK_NAMES: Record<Locale, Record<"view" | "peak" | "ferry" | "narrow"
     view: () => "Unnamed viewpoint",
     peak: () => "A hill (genuinely)",
     ferry: () => "Unnamed ferry",
+    scenic: () => "Scenic back road",
+    water: () => "A bit of water",
+    nature: () => "A bit of nature",
     narrow: () => "Narrow lane",
     bumps: (n) => `Speed bump cluster (${n ?? 1})`,
     roundabout: (n) => `Roundabout cluster (${n ?? 1})`,
@@ -155,7 +191,7 @@ const FALLBACK_NAMES: Record<Locale, Record<"view" | "peak" | "ferry" | "narrow"
 };
 
 export function fallbackName(locale: Locale, key: keyof (typeof FALLBACK_NAMES)["nl"], n?: number) {
-  return FALLBACK_NAMES[locale][key](n);
+  return FALLBACK_NAMES[locale][key]?.(n) ?? "";
 }
 
 export function detourName(locale: Locale, i: number) {
