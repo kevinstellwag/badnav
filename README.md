@@ -1,4 +1,4 @@
-# ViaVia 
+# ViaVia
 
 ViaVia vindt leukere binnendoorwegen en avontuurlijke routes: langs uitzichten, ponten, smalle polderweggetjes en rare straatnamen. De normale, snelste route staat er altijd naast als vergelijking, en je kunt hem met één tik volgen.
 
@@ -13,6 +13,9 @@ Gebouwd met Next.js (App Router), TypeScript, Tailwind CSS v4, MapLibre GL JS en
 
 ## Functies
 
+- **Mooiste route, niet de langste**: elke mogelijke stop krijgt een interessantheidsscore (`lib/interest.ts`). Uitzichtpunten, toppen, ponten en officieel mooie wegen (`scenic=yes`) scoren hoog; water en natuur in de buurt (meren, rivieren, bos, natuurgebied) geven een bonus; smalle wegen buiten de bebouwde kom tellen extra. Industrie, bedrijventerreinen en woonwijken kosten punten. De planner kiest eerst op schoonheid en combineert soorten (uitzicht + water + pont), binnen een redelijk omrijbudget per niveau. Alleen als er niets te vinden is, kiest hij zelf binnendoorwegen.
+- **Actuele files (Nederland)**: files, ongevallen en afsluitingen uit de gratis open data van NDW (`actueel_beeld.xml.gz`, elke minuut ververst, geen sleutel nodig). De server haalt het bestand hoogstens eens per 90 seconden op (`app/api/traffic`). In het overzicht zie je de file op de normale route en of je ViaVia filevrij is, de reistijden rekenen de vertraging mee, en staat de normale route vast dan zegt de app eerlijk dat de ViaVia vandaag sneller is. Tijdens het rijden ververst het verkeer elke 3 minuten, telt de vertraging mee in je aankomsttijd en waarschuwt de stem zo'n 3 km van tevoren. Buiten Nederland is er (nog) geen verkeersinfo.
+- **Het verhaal van de route**: in het overzicht, het ritrapport en de deelafbeelding staat in één zin wat je tegenkomt, bijvoorbeeld *"Met de pont over de Lek, langs uitzichtpunt De Horn en door het Kromme Rijnbos."* (`lib/story.ts`). Plus hoeveel procent van de rit langs water en groen loopt; die stukken lichten groen op op de kaart.
 - **Route-overzicht**: kaart over het hele scherm, zwevende zoekpil, versleepbare bottom sheet, licht/donker.
 - **ViaVia eerst, normaal als optie**: na het plannen zie je de ViaVia met wat je tegenkomt (ponten, uitzichten, rare straatnamen, smalle wegen, rotondes). Daaronder *Of de normale route · 28 min*: met één tik volg je die. Tijdens het rijden kun je via *Meer opties* alsnog overstappen op de snelste route.
 - **Hoe avontuurlijk**: Easy (omweg met uitzicht), Medium (meer binnendoor), Hard (smal, rond en raar), Hardcore (alles ontdekken, met een paar verborgen verrassingen als easter egg).
@@ -90,13 +93,17 @@ viavia/
 │   ├── explore.ts               # Gereden sporen voor de Ontdek-kaart
 │   ├── geo.ts
 │   ├── highlights.ts            # Wat je tegenkomt, geteld per soort
+│   ├── traffic.ts               # Welke files op je route liggen, en hoeveel ze kosten
+│   ├── ndw.ts                   # Leest de NDW-verkeersdata (DATEX II)
+│   ├── interest.ts              # Interessantheidsscore per stop en mooie stukken route
+│   ├── story.ts                 # De routezin: "met de pont over de Lek, langs …"
 │   ├── i18n.tsx                 # Teksten NL/EN, eenheden, formattering
 │   ├── icon-art.tsx
 │   ├── mapstyle.ts              # Eigen kaartstijlen en kleuren per thema
 │   ├── native.ts                # Capacitor ↔ web: GPS, spraak, wakker houden, trillen, delen
 │   ├── navigation.ts            # Instructies en voortgang op de route
 │   ├── patterns.ts              # Noppen, hagelslag, sterren, viezigheid (canvas)
-│   ├── planner.ts               # De "slimme slechte" routelogica
+│   ├── planner.ts               # Kiest de mooiste ViaVia binnen het budget
 │   ├── quips.ts                 # Droge teksten per taal
 │   ├── region.ts                # Regio-instellingen
 │   ├── simulator.ts             # Simuleer rit
