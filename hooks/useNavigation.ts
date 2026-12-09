@@ -136,6 +136,8 @@ export function useNavigation(opts: Options) {
     arrived: false,
     stopWatch: null as null | (() => void),
     sim: null as DriveSimulator | null,
+    /** Versnelling van de simulatie (schuifbalk), standaard 8×. */
+    simSpeed: SIM_SPEEDUP as number,
     // Tempo: echte tijd vs. OSRM-verwachting over het afgelegde stuk.
     paceReal: 0,
     paceExpected: 0,
@@ -478,7 +480,7 @@ export function useNavigation(opts: Options) {
         offRoute: p.offRoute,
         coord: fix.coord,
         heading,
-        speed: cur.speedMps * (o.simulate ? SIM_SPEEDUP : 1),
+        speed: cur.speedMps * (o.simulate ? cur.simSpeed : 1),
         at: performance.now(),
         maxExtrapolate: 3000,
       };
@@ -577,7 +579,7 @@ export function useNavigation(opts: Options) {
     say(msg.speech.start(stops.length), true);
 
     if (o.simulate) {
-      cur.sim = new DriveSimulator({ getRoute: () => cur.tracker!.route, onFix: (f) => onFix(f) });
+      cur.sim = new DriveSimulator({ getRoute: () => cur.tracker!.route, onFix: (f) => onFix(f), speedup: cur.simSpeed });
       cur.sim.start();
     } else {
       void watchLocation(
@@ -664,7 +666,26 @@ export function useNavigation(opts: Options) {
     [stopSources],
   );
 
-  return { ...state, start, stop, skipStop, goDirect, toggleMute, setFollowing, clearBanner };
+  /** Simulatie sneller of langzamer (live, ook tijdens het rijden). */
+  const [simSpeed, setSimSpeedState] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem("dsr-simspeed"));
+      return v >= 0.5 && v <= 16 ? v : SIM_SPEEDUP;
+    } catch {
+      return SIM_SPEEDUP;
+    }
+  });
+  r.current.simSpeed = simSpeed;
+  const setSimSpeed = useCallback((x: number) => {
+    setSimSpeedState(x);
+    r.current.simSpeed = x;
+    r.current.sim?.setSpeedup(x);
+    try {
+      localStorage.setItem("dsr-simspeed", String(x));
+    } catch {}
+  }, []);
+
+  return { ...state, start, stop, skipStop, goDirect, toggleMute, setFollowing, clearBanner, simSpeed, setSimSpeed };
 }
 
 /** Tussenpunten van alleen je eigen stops (voor de snelste route). */
