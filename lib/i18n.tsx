@@ -30,11 +30,24 @@ export interface Messages {
     failed: string;
     none: string;
     currentLocation: string;
+    loop: string;
+    loopBack: string;
+    loopDuration: string;
   };
   plan: {
     idleTitle: string;
     idleSub: string;
     readyTitle: (to: string) => string;
+    loopTitle: (from: string) => string;
+    loopBack: (time: string) => string;
+    loopEnd: string;
+    depart: string;
+    departNow: string;
+    departHint: string;
+    arrive: (time: string) => string;
+    openAtArrival: string;
+    closingAtArrival: (min: number) => string;
+    closedAtArrival: (opens?: string) => string;
     cta: string;
     style: string;
     styles: Record<RouteStyle, { label: string; sub: string; desc: string }>;
@@ -153,6 +166,8 @@ export interface Messages {
     noFerry: string;
     excludeIgnored: string;
     alreadyBest: string;
+    closedSkipped: string;
+    loopShort: string;
   };
   traffic: {
     kinds: Record<TrafficKind, string>;
@@ -242,11 +257,24 @@ const nl: Messages = {
     failed: "Zoeken lukt even niet. Probeer het zo opnieuw.",
     none: "Geen resultaten. Probeer een plaats, adres of bezienswaardigheid.",
     currentLocation: "Huidige locatie",
+    loop: "Rondrit",
+    loopBack: "Terug naar je vertrekpunt",
+    loopDuration: "Hoe lang wil je rijden?",
   },
   plan: {
     idleTitle: "Waar wil je heen?",
     idleSub: "ViaVia plant de mooiste route ernaartoe. Met of zonder stops onderweg.",
     readyTitle: (to) => `Naar ${to}`,
+    loopTitle: (from) => `Rondrit vanaf ${from}`,
+    loopBack: (time) => `Rondrit · terug rond ${time}`,
+    loopEnd: "Terug bij je vertrekpunt",
+    depart: "Vertrek",
+    departNow: "Nu",
+    departHint: "Bepaalt welke cafés en restaurants open zijn als je er bent.",
+    arrive: (time) => `± ${time}`,
+    openAtArrival: "Open bij aankomst",
+    closingAtArrival: (min) => `Sluit ${min} min na aankomst`,
+    closedAtArrival: (opens) => (opens ? `Dicht bij aankomst · open vanaf ${opens}` : "Dicht bij aankomst"),
     cta: "Plan route",
     style: "Routestijl",
     styles: {
@@ -423,6 +451,8 @@ const nl: Messages = {
     noFerry: "Er ligt geen geschikte pont op deze route.",
     excludeIgnored: "Niet al je routevoorkeuren waren hier haalbaar.",
     alreadyBest: "De snelste route is hier ook de mooiste. Een mooiere weg zou flink om zijn.",
+    closedSkipped: "Een paar mooie plekken zijn dicht als je er langskomt. Die hebben we overgeslagen.",
+    loopShort: "In deze omgeving lukte een rondrit van precies die lengte niet. Dit is de beste die past.",
   },
   traffic: {
     kinds: TRAFFIC_NL,
@@ -502,11 +532,24 @@ const en: Messages = {
     failed: "Search isn't responding right now. Please try again in a moment.",
     none: "No results. Try a town, address or landmark.",
     currentLocation: "Current location",
+    loop: "Round trip",
+    loopBack: "Back to your starting point",
+    loopDuration: "How long do you want to drive?",
   },
   plan: {
     idleTitle: "Where to?",
     idleSub: "ViaVia plans the most beautiful way there. With or without stops along the way.",
     readyTitle: (to) => `To ${to}`,
+    loopTitle: (from) => `Round trip from ${from}`,
+    loopBack: (time) => `Round trip · back around ${time}`,
+    loopEnd: "Back at your starting point",
+    depart: "Departure",
+    departNow: "Now",
+    departHint: "Determines which cafés and restaurants are open when you get there.",
+    arrive: (time) => `± ${time}`,
+    openAtArrival: "Open when you arrive",
+    closingAtArrival: (min) => `Closes ${min} min after you arrive`,
+    closedAtArrival: (opens) => (opens ? `Closed when you arrive · opens ${opens}` : "Closed when you arrive"),
     cta: "Plan route",
     style: "Route style",
     styles: {
@@ -683,6 +726,8 @@ const en: Messages = {
     noFerry: "There's no suitable ferry on this route.",
     excludeIgnored: "Not all of your route preferences were possible here.",
     alreadyBest: "The fastest route is also the most scenic here. A nicer road would mean a long detour.",
+    closedSkipped: "A few nice places will be closed when you pass by, so we skipped them.",
+    loopShort: "A round trip of exactly that length wasn't possible around here. This is the closest fit.",
   },
   traffic: {
     kinds: TRAFFIC_EN,

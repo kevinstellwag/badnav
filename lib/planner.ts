@@ -1,4 +1,5 @@
-import { clamp, cumulative, haversine, nearestOnLine, thin } from "./geo";
+import { clamp, cumulative, destination, haversine, nearestOnLine, thin } from "./geo";
+import { DWELL_MIN, openStateAt, type OpenStatus } from "./hours";
 import { MESSAGES } from "./i18n";
 import { describe, explain, fallbackName } from "./describe";
 import { makeScorer, routeScenery, type Scenery, type Scorer } from "./interest";
@@ -167,6 +168,8 @@ interface Candidate {
   /** Geschatte extra afstand (m). */
   extra: number;
   score: number;
+  /** Open of dicht bij de geschatte aankomst. */
+  open?: OpenStatus;
 }
 
 function forwardFerry(from: LngLat, to: LngLat, a: LngLat, b: LngLat): [LngLat, LngLat] {
@@ -210,6 +213,10 @@ export interface PlanInput {
    * (na het weghalen van een stop: de rest blijft staan, er komt niets voor in de plaats).
    */
   keepIds?: Set<string>;
+  /** Vertrektijd (ms sinds 1970); standaard nu. Bepaalt welke plekken open zijn. */
+  departAt?: number;
+  /** Rondrit: start = bestemming, ongeveer zoveel minuten rijden. */
+  loop?: { minutes: number };
   signal?: AbortSignal;
   onStage?: (stage: "fastest" | "places" | "route") => void;
 }
@@ -237,8 +244,22 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
 
   // 1. De snelste route, via je eigen stops. Dat is de maatstaf.
   onStage?.("fastest");
+  const departAt = input.departAt ?? Date.now();
+  const loopMin = input.loop?.minutes;
   const userPoints = [start.coord, ...via.map((v) => v.coord), end.coord];
-  const fastest = await fetchRoute(userPoints, baseExclude, signal);
+  // Rondrit zonder eigen stops: zelf een lus maken. Met eigen stops is dat de lus.
+  // (Stops kosten ook tijd, dus bij highlights mikken we iets korter.)
+  let loopPts: LngLat[] = [];
+  let loopOff = false;
+  let fastest: RouteResult;
+  if (loopMin && !via.length) {
+    const lp = await planLoop(start.coord, loopMin * 60 * (style === "scenic" ? 1 : 0.85), baseExclude, rnd, signal);
+    fastest = lp.route;
+    loopPts = lp.points;
+    loopOff = lp.off;
+  } else {
+    fastest = await fetchRoute(userPoints, baseExclude, signal);
+  }
   const line = fastest.geometry.coordinates;
   const acc = cumulative(line);
   const total = acc[acc.length - 1] || 1;
@@ -257,6 +278,13 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
       score: 10,
     },
     t: legEnds[i] ?? (i + 1) / (via.length + 1),
+  }));
+  // De punten van de lus: onzichtbare stuurpunten die in elke variant blijven.
+  const loopItems = loopPts.map((c, i) => ({
+    cand: null,
+    stop: { id: `loop-${i}`, kind: "scenic", name: "", reason: "", coord: c } as Stop,
+    silent: true,
+    t: legEnds[i] ?? (i + 1) / (loopPts.length + 1),
   }));
 
   // 2. Welke plekken zoeken we?
@@ -316,7 +344,16 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
       score,
     });
   }
-  const usable = (c: Candidate, maxExtra: number) => c.t > 0.03 && c.t < 0.97 && c.extra < maxExtra;
+  // Open bij aankomst? Ruwe schatting: positie langs de route plus de helft van de omweg.
+  let closedNice = 0;
+  for (const c of all) {
+    const hours = c.poi.details?.openingHours;
+    if (!hours) continue;
+    const eta = departAt + (c.t * fastest.duration + c.extra / Math.max(avgSpeed, 5) / 2) * 1000;
+    c.open = openStateAt(hours, new Date(eta)).status;
+    if (c.open === "closed" && c.score >= 3 && stopKinds.includes(c.poi.kind)) closedNice++;
+  }
+  const usable = (c: Candidate, maxExtra: number) => c.t > 0.03 && c.t < 0.97 && c.extra < maxExtra && c.open !== "closed";
 
   // 4. Highlights kiezen (niet bij "Mooie route"): de mooiste, verspreid en gevarieerd.
   const highlights: Candidate[] = [];
@@ -349,7 +386,8 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
       timing -
       same * 2 -
       (c.extra / Math.max(budget, 1)) * 4 -
-      (avoidIds.has(c.stop.id) ? 3 : 0) +
+      (avoidIds.has(c.stop.id) ? 3 : 0) -
+      (c.open === "closing" ? 1.5 : 0) +
       rnd() * 0.6
     );
   };
@@ -410,13 +448,14 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   const buildItems = (hl: Candidate[], shaping: Candidate[]) =>
     [
       ...userStops.map((u) => ({ cand: null, stop: u.stop, silent: false, t: u.t })),
+      ...loopItems,
       ...hl.map((c) => ({ cand: c, stop: c.stop, silent: false, t: c.t })),
       ...shaping.map((c) => ({ cand: c, stop: c.stop, silent: true, t: c.t })),
     ].sort((a, b) => a.t - b.t);
 
   const evaluate = async (hl: Candidate[], shaping: Candidate[], noMotorway: boolean): Promise<Variant | null> => {
     const items = buildItems(hl, shaping);
-    const wps = waypointsOf(items.map((it) => ({ stop: it.stop, silent: it.silent, via: it.silent ? viaPoints(it.cand!, line, acc) : undefined })));
+    const wps = waypointsOf(items.map((it) => ({ stop: it.stop, silent: it.silent, via: it.silent && it.cand ? viaPoints(it.cand, line, acc) : undefined })));
     let route: RouteResult;
     try {
       route = markSilent(
@@ -496,10 +535,11 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   }
   if (!variants.length) {
     const scenery = routeScenery(fastest, scorer);
+    const baseItems = [...userStops.map((u) => ({ cand: null, stop: u.stop, silent: false, t: u.t })), ...loopItems].sort((a, b) => a.t - b.t);
     variants.push({
       route: fastest,
-      items: userStops.map((u) => ({ cand: null, stop: u.stop, silent: false, t: u.t })),
-      waypoints: waypointsOf(userStops),
+      items: baseItems,
+      waypoints: waypointsOf(baseItems),
       scenery,
       ratio: 1,
       motorwayShare: motorwayShareOf(fastest),
@@ -520,6 +560,24 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     .filter((it) => !it.silent)
     .map((it) => ({ ...it.stop, coord: it.stop.custom ? it.stop.coord : (snappedAt.get(it.stop.id) ?? it.stop.coord) }));
 
+  // Aankomsttijd per stop (met wat tijd bij de stops ervoor) en open of dicht op dat moment.
+  {
+    const fLine = route.geometry.coordinates;
+    const fAcc = cumulative(fLine);
+    const fTotal = fAcc[fAcc.length - 1] || 1;
+    let dwell = 0;
+    for (const st of stops) {
+      const along = nearestOnLine(fLine, fAcc, st.coord).along;
+      st.arrival = Math.round(departAt + ((along / fTotal) * route.duration + dwell) * 1000);
+      const hours = st.details?.openingHours;
+      if (hours) {
+        const o = openStateAt(hours, new Date(st.arrival));
+        if (o.status !== "unknown") st.open = o;
+      }
+      dwell += (DWELL_MIN[st.kind] ?? 10) * 60;
+    }
+  }
+
   // 8. Notities: eerlijk zeggen wat er wel en niet lukte.
   const notes: string[] = [];
   if (degraded) notes.push(notesText.placesDown);
@@ -527,7 +585,9 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   if (!keepIds && categories.includes("ferry") && style !== "scenic" && !degraded && !stops.some((s) => s.kind === "ferry") && route.ferries === 0 && stopPool.length)
     notes.push(notesText.noFerry);
   if (baseExclude.length && route.excluded.length < baseExclude.length) notes.push(notesText.excludeIgnored);
-  if (!keepIds && best.ratio < 1.02 && best.items.every((i) => !i.silent) && !stops.some((s) => !s.custom) && scorer.hasContext && !notes.includes(notesText.nothingFound))
+  if (closedNice > 0 && !keepIds && !degraded) notes.push(notesText.closedSkipped);
+  if (loopOff) notes.push(notesText.loopShort);
+  if (!keepIds && !loopMin && best.ratio < 1.02 && best.items.every((i) => !i.silent) && !stops.some((s) => !s.custom) && scorer.hasContext && !notes.includes(notesText.nothingFound))
     notes.push(notesText.alreadyBest);
 
   // 9. Onderweg: mooie plekken vlak langs de route, de mooiste eerst.
@@ -581,7 +641,53 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     scenicShare: best.scenery.share,
     motorwayShare: best.motorwayShare,
     scenic: best.scenery.segments,
+    departAt,
+    loop: loopMin,
   };
+}
+
+/**
+ * Een rondrit maken: een cirkel van punten rond een middelpunt naast de start, zo groot dat
+ * de rit ongeveer de gewenste tijd duurt. Drie richtingen proberen, de beste (juiste duur,
+ * weinig snelweg, niet heen-en-weer) twee keer bijstellen.
+ */
+async function planLoop(
+  start: LngLat,
+  targetSec: number,
+  exclude: string[],
+  rnd: () => number,
+  signal?: AbortSignal,
+): Promise<{ route: RouteResult; points: LngLat[]; off: boolean }> {
+  type Try = { route: RouteResult; points: LngLat[]; brng: number; r: number };
+  const attempt = async (brng: number, r: number): Promise<Try | null> => {
+    const center = destination(start, brng, r);
+    const back = (brng + 180) % 360;
+    // Start ligt op de cirkel; drie punten verder rond (rechtsom).
+    const points = [90, 180, 270].map((a) => destination(center, (back + a) % 360, r));
+    try {
+      const route = await fetchRoute([start, ...points, start], exclude, signal);
+      return { route, points, brng, r };
+    } catch (e) {
+      if ((e as Error).name === "AbortError") throw e;
+      return null;
+    }
+  };
+  // Eerste gok: ~15 m/s gemiddeld, wegen 1,3× langer dan de cirkel.
+  const r0 = clamp((targetSec * 15) / (2 * Math.PI * 1.3), 1500, 60000);
+  const base = rnd() * 360;
+  const cost = (x: Try) =>
+    Math.abs(Math.log(x.route.duration / targetSec)) + ((x.route.motorway ?? 0) / Math.max(x.route.distance, 1)) * 1.5 + (hasBacktrack(x.route) ? 0.8 : 0);
+  const first = (await Promise.all([0, 120, 240].map((d) => attempt((base + d) % 360, r0)))).filter((x): x is Try => x != null);
+  if (!first.length) throw new Error("No round trip possible here");
+  let best = first.sort((a, b) => cost(a) - cost(b))[0];
+  for (let i = 0; i < 2; i++) {
+    const f = targetSec / Math.max(best.route.duration, 60);
+    if (Math.abs(f - 1) < 0.12) break;
+    const next = await attempt(best.brng, clamp(best.r * f, 1000, 80000));
+    if (next && cost(next) < cost(best)) best = next;
+    else break;
+  }
+  return { route: best.route, points: best.points, off: Math.abs(best.route.duration / targetSec - 1) > 0.35 };
 }
 
 /** Voor een weg-stuurpunt: twee punten op de weg zelf, zodat de route er echt overheen gaat. */

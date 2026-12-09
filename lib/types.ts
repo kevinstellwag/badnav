@@ -64,6 +64,10 @@ export interface Stop {
   facts?: string[];
   /** Extra details uit OpenStreetMap. */
   details?: StopDetails;
+  /** Geschatte aankomsttijd (ms sinds 1970), incl. tijd bij eerdere stops. */
+  arrival?: number;
+  /** Open of dicht bij aankomst (alleen als de openingstijden bekend zijn). */
+  open?: { status: "open" | "closing" | "closed" | "unknown"; closesIn?: number; opensAt?: string };
 }
 
 export interface StopDetails {
@@ -192,6 +196,10 @@ export interface Plan {
   motorwayShare: number;
   /** Stukken route langs water of groen, voor de kaart. */
   scenic: LngLat[][];
+  /** Geplande vertrektijd (ms sinds 1970). */
+  departAt: number;
+  /** Rondrit: gewenste duur in minuten (start = bestemming). */
+  loop?: number;
 }
 
 /** Omgevingsdata rond de route, om schoonheid te scoren. */
