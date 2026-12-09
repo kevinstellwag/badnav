@@ -58,8 +58,14 @@ interface Palette {
    */
   patterns?: Partial<Record<"residential" | "park" | "grass" | "wood" | "farmland" | "sand" | "ice", string>>;
   extrusionPatterns?: string[];
+  /** Daken als aparte laag bovenop de muren (Blokjes): noppen in een dakkleur. */
+  roofPatterns?: string[];
   blockyHeights?: boolean;
   roadTiles?: boolean;
+  /** Wegen breder tekenen (Blokjes: wegplaten zijn breed). */
+  roadScale?: number;
+  /** Donkere naad langs de buitenkant van de stoep (Blokjes). */
+  roadEdge?: string;
   /** Halo-kleur voor waternamen (als die anders wegvalt). */
   waterLabelHalo?: string;
   label: string;
@@ -176,26 +182,27 @@ const CANDY: Palette = {
 };
 
 /**
- * Blokjes: een bouwsteen-wereld van bovenaf. Groene grondplaat met noppen,
- * grijze platen voor de bebouwing, blauw water, bomen als ronde stenen en
- * gebouwen als gestapelde bakstenen in de klassieke heldere kleuren.
- * Patronen: lib/patterns.ts.
+ * Blokjes: een bouwsteen-diorama van bovenaf. Groene grondplaat met noppen,
+ * grijze wegplaten met stoepen en witte streepjes, water met zandranden,
+ * huisjes met witte of grijze muren met raampjes en een gekleurd noppendak,
+ * en boompjes langs parken en straten. Patronen: lib/patterns.ts.
  */
 const LEGO: Palette = {
-  background: "#4b9f4a",
+  background: "#4a9c45",
   backgroundPattern: "brick-plate-green",
   residential: "#a0a5a9",
-  park: "#6cbc4b",
+  park: "#62b34f",
   wood: "#237841",
-  grass: "#6cbc4b",
+  grass: "#62b34f",
   farmland: "#a5c832",
   sand: "#e4cd9e",
-  ice: "#f4f4f4",
+  ice: "#f2f3f2",
   wetland: "#3e9c8c",
-  water: "#0a5fc4",
+  water: "#1e6fd1",
   waterPattern: "brick-plate-blue",
-  waterway: "#0a5fc4",
+  waterway: "#1e6fd1",
   patterns: {
+    // Bebouwing alleen uitgezoomd als grijze plaat (zodat je dorpen ziet); ingezoomd groen, zoals de foto.
     residential: "brick-plate-grey",
     park: "brick-plate-lightgreen",
     grass: "brick-plate-lightgreen",
@@ -204,30 +211,33 @@ const LEGO: Palette = {
     sand: "brick-plate-tan",
     ice: "brick-plate-white",
   },
-  // Plat gebouwvlak onder de blokjes: donker, zodat de voet van elk blokje een rand krijgt.
-  building: "#4f514c",
-  buildingLine: "#1b2a34",
-  extrusion: ["#c91a09", "#f2cd37", "#0a5fc4", "#f4f4f4", "#237841"],
-  extrusionPatterns: ["brick-wall-red", "brick-wall-yellow", "brick-wall-blue", "brick-wall-white", "brick-wall-green"],
+  building: "#585a55",
+  buildingLine: "#2f312e",
+  extrusion: ["#f2f3f2", "#a0a5a9", "#e4cd9e", "#f2cd37"],
+  extrusionPatterns: ["brick-wall-white", "brick-wall-grey", "brick-wall-tan", "brick-wall-white", "brick-wall-yellow"],
+  roofPatterns: ["brick-roof-red", "brick-roof-blue", "brick-roof-yellow", "brick-roof-red", "brick-roof-white", "brick-roof-blue", "brick-roof-orange"],
   extrusionOpacity: 1,
   blockyHeights: true,
-  // Wegen: gladde tegels. Snelweg en hoofdwegen geel, middelgrote wegen wit, straten donkergrijs.
-  motorway: "#f2cd37",
-  motorwayCase: "#1b2a34",
-  major: "#f4f4f4",
-  majorCase: "#3f4240",
-  minor: "#6c6e68",
-  minorCase: "#2f312e",
-  service: "#8a8d88",
-  rail: "#582a12",
-  boundary: "#f2cd37",
+  // Wegen: grijze wegplaten met lichte stoep, donkere naad en witte streepjes.
+  motorway: "#858a8e",
+  motorwayCase: "#c3c7ca",
+  major: "#979c9f",
+  majorCase: "#c3c7ca",
+  minor: "#979c9f",
+  minorCase: "#c3c7ca",
+  service: "#a9adb0",
+  rail: "#6c6e68",
+  boundary: "#ffffff",
   centerLine: "#ffffff",
   roadTiles: true,
+  // Wegplaten breed, zoals in een diorama (echte wegen zouden op deze schaal te smal ogen).
+  roadScale: 2,
+  roadEdge: "#6c6e68",
   label: "#1b2a34",
   labelMajor: "#000000",
   labelHalo: "#ffffff",
   waterLabel: "#ffffff",
-  waterLabelHalo: "#05438f",
+  waterLabelHalo: "#155aad",
   uppercasePlaces: true,
 };
 
@@ -349,6 +359,7 @@ function roadLayers(
   opts: { center?: boolean } = {},
 ): LayerSpecification[] {
   const filter = ["all", ["in", ["get", "class"], ["literal", classes]], ["!=", ["get", "brunnel"], "tunnel"]] as unknown as FilterSpecification;
+  if (p.roadScale) widths = widths.map(([zz, w]) => [zz, w * p.roadScale!] as [number, number]);
   const caseWidths = widths.map(([zz, w]) => [zz, w * 1.6 + 1] as [number, number]);
   const layers: LayerSpecification[] = [
     {
@@ -379,6 +390,19 @@ function roadLayers(
       },
     },
   ];
+  if (p.roadEdge) {
+    // Donkere naad langs de buitenkant van de stoep: de wegplaat ligt "op" de grondplaat.
+    layers.unshift({
+      id: `${prefix}-edge`,
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom: Math.max(minzoom, 12),
+      filter,
+      layout: { "line-cap": "butt", "line-join": "round" },
+      paint: { "line-color": p.roadEdge, "line-opacity": 0.55, "line-width": z(caseWidths.map(([zz, w]) => [zz, w + 1.6] as [number, number])) },
+    });
+  }
   if (p.roadTiles) {
     // Glans op de tegels: een smalle lichte streep langs de bovenrand.
     layers.push({
@@ -442,8 +466,9 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
                 [
                   "+",
                   ["to-number", ["coalesce", ["id"], 0], 0],
-                  ["*", 7, ["to-number", ["coalesce", ["get", "render_height"], 8], 8]],
-                  ["*", 3, ["to-number", ["coalesce", ["get", "render_min_height"], 0], 0]],
+                  // 13 en 11: priemgetallen, zodat elke lijstlengte (4–7) gemengd blijft.
+                  ["*", 13, ["to-number", ["coalesce", ["get", "render_height"], 8], 8]],
+                  ["*", 11, ["to-number", ["coalesce", ["get", "render_min_height"], 0], 0]],
                 ],
               ],
             ],
@@ -455,10 +480,105 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       : (list[0] as unknown as ExpressionSpecification);
   const extrusionColor = pick(p.extrusion);
   const rawHeight: ExpressionSpecification = ["coalesce", ["get", "render_height"], 8] as unknown as ExpressionSpecification;
-  // Blokjes: hoogtes in hele stenen (4 m), laag gehouden (max. 6 stenen) zodat het speelgoed blijft.
+  // Blokjes: hoogtes in hele stenen van 5 m, minstens 2 en hoogstens 7 stenen. Bewust wat
+  // overdreven, zoals in een diorama: dan zie je de muren met raampjes als je schuin kijkt.
   const height: ExpressionSpecification = p.blockyHeights
-    ? (["*", 4, ["max", 1, ["min", 6, ["round", ["/", rawHeight, 4]]]]] as unknown as ExpressionSpecification)
+    ? (["*", 5, ["max", 2, ["min", 7, ["+", 1, ["round", ["/", rawHeight, 4]]]]]] as unknown as ExpressionSpecification)
     : rawHeight;
+  /** Dak = één plaat (1,2 m) bovenop de muren. */
+  const ROOF = 1.2;
+  const wallHeight = ["-", height, ROOF] as unknown as ExpressionSpecification;
+
+  /* ------------------------------------------------ Blokjes: extra lagen */
+
+  /** Daken: een plaat met noppen in een dakkleur bovenop elk huisje. */
+  const brickRoofs = (): LayerSpecification => ({
+    id: "brick-roofs",
+    type: "fill-extrusion",
+    source: "openmaptiles",
+    "source-layer": "building",
+    minzoom: 13.5,
+    paint: {
+      "fill-extrusion-pattern": pick(p.roofPatterns!),
+      "fill-extrusion-base": wallHeight,
+      "fill-extrusion-height": height,
+      "fill-extrusion-opacity": 1,
+      "fill-extrusion-vertical-gradient": true,
+    },
+  });
+
+  /**
+   * Grond: zandranden langs het water, sportvelden (groen met witte lijn),
+   * atletiekbanen (rood), speelplaatsen en industrie (zand, als een bouwplaats).
+   */
+  const brickGround = (): LayerSpecification[] => {
+    const landuse = (id: string, classes: string[], pattern: string): LayerSpecification => ({
+      id,
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "landuse",
+      minzoom: 12,
+      filter: ["in", ["get", "class"], ["literal", classes]] as unknown as FilterSpecification,
+      paint: { "fill-pattern": pattern, "fill-antialias": false },
+    });
+    return [
+      landuse("brick-industrial", ["industrial", "railway", "quarry"], "brick-plate-tan"),
+      landuse("brick-playground", ["playground"], "brick-plate-tan"),
+      landuse("brick-track", ["track"], "brick-plate-track"),
+      landuse("brick-pitch", ["pitch", "stadium"], "brick-plate-lightgreen"),
+      {
+        id: "brick-pitch-lines",
+        type: "line",
+        source: "openmaptiles",
+        "source-layer": "landuse",
+        minzoom: 14,
+        filter: ["==", ["get", "class"], "pitch"] as unknown as FilterSpecification,
+        paint: { "line-color": "#ffffff", "line-width": z([[14, 0.8], [18, 3]]), "line-opacity": 0.9 },
+      },
+      {
+        // Strand: een rand zandkleurige noppen langs al het water (het water dekt de binnenste helft).
+        id: "brick-beach",
+        type: "line",
+        source: "openmaptiles",
+        "source-layer": "water",
+        minzoom: 9,
+        filter: ["!=", ["get", "brunnel"], "tunnel"] as unknown as FilterSpecification,
+        layout: { "line-join": "round" },
+        paint: { "line-pattern": "brick-plate-tan", "line-width": z([[9, 4], [12, 12], [15, 28], [18, 48]]) },
+      },
+    ];
+  };
+
+  /**
+   * Boompjes langs de randen van parken, grasvelden en bos. (Niet langs straten:
+   * daar staan in echte wijken huizen op die plek.) Iconen met botsingscontrole,
+   * dus nooit te veel tegelijk.
+   */
+  const brickTrees = (): LayerSpecification[] => {
+    const size = z([[14.5, 0.9], [16, 1.35], [18, 2.1]]);
+    const tree = (id: string, sourceLayer: string, filter: unknown, spacing: number, minzoom: number): LayerSpecification => ({
+      id,
+      type: "symbol",
+      source: "openmaptiles",
+      "source-layer": sourceLayer,
+      minzoom,
+      filter: filter as FilterSpecification,
+      layout: {
+        "symbol-placement": "line",
+        "symbol-spacing": spacing,
+        "icon-image": "brick-tree",
+        "icon-size": size,
+        "icon-rotation-alignment": "map",
+        "icon-pitch-alignment": "map",
+        "icon-ignore-placement": true,
+        "icon-padding": 0,
+      },
+    });
+    return [
+      tree("brick-trees-park", "park", ["all"], 30, 14.5),
+      tree("brick-trees-grass", "landcover", ["in", ["get", "class"], ["literal", ["grass", "wood"]]], 34, 14.5),
+    ];
+  };
 
   const fillLandcover = (cls: keyof NonNullable<Palette["patterns"]> | "wetland", color: string, minzoom = 0): LayerSpecification => {
     const pattern = cls !== "wetland" ? p.patterns?.[cls] : undefined;
@@ -517,7 +637,12 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       // Met een patroon (noppen, hagelslag, sterren) laten we de ondergrond doorschemeren.
       // Blokjes: een eigen grijze noppenplaat voor de bebouwing.
       paint: p.patterns?.residential
-        ? { "fill-pattern": p.patterns.residential, "fill-antialias": false }
+        ? {
+            "fill-pattern": p.patterns.residential,
+            "fill-antialias": false,
+            // Uitgezoomd grijs (dorpen herkenbaar), ingezoomd weg: dan zijn wijken groen met grijze wegen.
+            "fill-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0.7, 11.5, 0] as unknown as ExpressionSpecification,
+          }
         : { "fill-color": p.residential, "fill-opacity": p.backgroundPattern ? 0.3 : 0.8 },
     },
     {
@@ -527,6 +652,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       "source-layer": "park",
       paint: p.patterns?.park ? { "fill-pattern": p.patterns.park, "fill-antialias": false } : { "fill-color": p.park, "fill-opacity": 0.9 },
     },
+    ...(theme === "lego" ? brickGround() : []),
     {
       id: "water",
       type: "fill",
@@ -566,23 +692,6 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       paint: { "fill-color": p.building, "fill-outline-color": p.buildingLine },
     },
     {
-      // 3D-gebouwen; MapView zet ze aan in de navigatiestand (en altijd in Legoland).
-      id: "dsr-buildings",
-      type: "fill-extrusion",
-      source: "openmaptiles",
-      "source-layer": "building",
-      minzoom: theme === "lego" ? 13.5 : 14.5,
-      layout: { visibility: "none" },
-      paint: {
-        "fill-extrusion-color": extrusionColor,
-        ...(p.extrusionPatterns ? { "fill-extrusion-pattern": pick(p.extrusionPatterns) } : {}),
-        "fill-extrusion-height": height,
-        "fill-extrusion-base": p.blockyHeights ? 0 : (["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification),
-        "fill-extrusion-opacity": p.extrusionOpacity,
-        "fill-extrusion-vertical-gradient": true,
-      },
-    },
-    {
       id: "boundary",
       type: "line",
       source: "openmaptiles",
@@ -603,7 +712,28 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     ...roadLayers(p, "road-minor", ["minor"], [[11, 0.4], [14, 2.2], [16, 5], [20, 18]], p.minor, p.minorCase, 11),
     ...roadLayers(p, "road-secondary", ["secondary", "tertiary"], [[8, 0.6], [12, 2], [16, 7], [20, 22]], p.major, p.majorCase, 8),
     ...roadLayers(p, "road-primary", ["primary", "trunk"], [[6, 0.6], [10, 1.8], [14, 5], [16, 9], [20, 26]], p.major, p.majorCase, 6),
-    ...roadLayers(p, "road-motorway", ["motorway"], [[5, 0.8], [10, 2.4], [14, 6], [16, 10], [20, 28]], p.motorway, p.motorwayCase, 5, { center: !p.roadTiles }),
+    ...roadLayers(p, "road-motorway", ["motorway"], [[5, 0.8], [10, 2.4], [14, 6], [16, 10], [20, 28]], p.motorway, p.motorwayCase, 5),
+    // 3D na de wegen: anders tekent de kaart wegen over de gebouwen heen als je schuin kijkt.
+    {
+      // 3D-gebouwen; MapView zet ze aan in de navigatiestand (en altijd in Legoland).
+      id: "dsr-buildings",
+      type: "fill-extrusion",
+      source: "openmaptiles",
+      "source-layer": "building",
+      minzoom: theme === "lego" ? 13.5 : 14.5,
+      layout: { visibility: "none" },
+      paint: {
+        "fill-extrusion-color": extrusionColor,
+        ...(p.extrusionPatterns ? { "fill-extrusion-pattern": pick(p.extrusionPatterns) } : {}),
+        // Met daken: de muren houden één plaatdikte onder de dakrand op.
+        "fill-extrusion-height": p.roofPatterns ? wallHeight : height,
+        "fill-extrusion-base": p.blockyHeights ? 0 : (["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification),
+        "fill-extrusion-opacity": p.extrusionOpacity,
+        "fill-extrusion-vertical-gradient": true,
+      },
+    },
+    ...(p.roofPatterns ? [brickRoofs()] : []),
+    ...(theme === "lego" ? brickTrees() : []),
     {
       id: "water-name",
       type: "symbol",
@@ -649,5 +779,12 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       openmaptiles: { type: "vector", url: OFM_SOURCE, attribution: "© OpenFreeMap © OpenMapTiles © OpenStreetMap" },
     },
     layers,
-  };
+    // Blokjes: zacht licht van linksboven (mooiere schaduwkanten aan de blokjes) en een blauwe lucht bij schuin kijken.
+    ...(theme === "lego"
+      ? {
+          light: { anchor: "viewport", color: "#ffffff", intensity: 0.38, position: [1.2, 220, 35] },
+          sky: { "sky-color": "#6fb8f5", "horizon-color": "#d6ecff", "fog-color": "#e8f4ff", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.7, "fog-ground-blend": 0.85 },
+        }
+      : {}),
+  } as StyleSpecification;
 }

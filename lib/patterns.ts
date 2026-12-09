@@ -1,6 +1,7 @@
 /**
- * Patronen voor de kaartthema's, getekend op een canvas en als afbeelding aan
- * MapLibre gegeven (via het "styleimagemissing"-event).
+ * Patronen en iconen voor de kaartthema's, getekend op een canvas en als
+ * afbeelding aan MapLibre gegeven (vooraf bij het laden van de stijl, en als
+ * vangnet via het "styleimagemissing"-event).
  */
 
 type Draw = (ctx: CanvasRenderingContext2D, s: number) => void;
@@ -16,126 +17,170 @@ function seeded(seed: number) {
 }
 
 /* ===================================================================== Blokjes
- * Bouwsteen-wereld van bovenaf. Alles in "noppen-maat": één nop per 16 px
- * (op het scherm), zodat alle vlakken in hetzelfde raster lijken te liggen.
- * Kleuren volgen de klassieke heldere bouwsteen-tinten.
+ * Bouwsteen-wereld van bovenaf, naar het voorbeeld van een bouwplaat-diorama.
+ * Alles in "noppen-maat": één nop per 16 px (op het scherm), zodat alle vlakken
+ * in hetzelfde raster lijken te liggen. Kleuren volgen de klassieke bouwsteen-tinten.
+ *
+ * Alle afbeeldingen zijn klein (32–64 px, op 2× resolutie) en worden één keer
+ * getekend; daarna hergebruikt de grafische chip ze. Dat houdt het snel op de telefoon.
  */
 
-/** Nop-afstand in CSS-pixels. Klein genoeg voor detail, groot genoeg om op de telefoon te zien. */
-export const STUD = 16;
+/** Nop-afstand in CSS-pixels. */
+export const STUD = 12;
 
 /** Bouwsteen-kleuren: vlak (top), zijkant (donkerder) en glans (lichter). */
 export const BRICK = {
-  green: { top: "#4b9f4a", side: "#357a34", shine: "#7fc77e" },
-  lightGreen: { top: "#6cbc4b", side: "#4c9633", shine: "#a6e08a" },
-  darkGreen: { top: "#237841", side: "#16562d", shine: "#4fa66a" },
-  lime: { top: "#a5c832", side: "#7c9a1f", shine: "#d2ec72" },
-  tan: { top: "#e4cd9e", side: "#c2a874", shine: "#f7ead0" },
-  lightGrey: { top: "#a0a5a9", side: "#7d8286", shine: "#d3d7da" },
-  darkGrey: { top: "#6c6e68", side: "#4f514c", shine: "#9a9c96" },
-  blue: { top: "#0a5fc4", side: "#05438f", shine: "#5ea2ee" },
-  white: { top: "#f4f4f4", side: "#cfd2d4", shine: "#ffffff" },
-  red: { top: "#c91a09", side: "#8f1206", shine: "#f0604f" },
-  yellow: { top: "#f2cd37", side: "#c9a417", shine: "#fff0a0" },
+  green: { top: "#4a9c45", side: "#3b8338", shine: "#76bf6f" },
+  lightGreen: { top: "#62b34f", side: "#4f9a3f", shine: "#93d47f" },
+  darkGreen: { top: "#237841", side: "#195d32", shine: "#4f9f69" },
+  lime: { top: "#a5c832", side: "#8aa926", shine: "#cfe874" },
+  tan: { top: "#e4cd9e", side: "#cdb382", shine: "#f6e9cd" },
+  lightGrey: { top: "#a0a5a9", side: "#8a8f93", shine: "#c9cdd0" },
+  midGrey: { top: "#8d9296", side: "#777c80", shine: "#b5b9bc" },
+  darkGrey: { top: "#6c6e68", side: "#585a55", shine: "#94968f" },
+  blue: { top: "#1e6fd1", side: "#155aad", shine: "#6aa6ec" },
+  white: { top: "#f2f3f2", side: "#d6d9da", shine: "#ffffff" },
+  red: { top: "#c91a09", side: "#a01507", shine: "#ee5a49" },
+  yellow: { top: "#f2cd37", side: "#d8b225", shine: "#fff0a0" },
+  orange: { top: "#fe8a18", side: "#d9700c", shine: "#ffbb6e" },
+  trackRed: { top: "#b8452f", side: "#9a3825", shine: "#df7a63" },
 } as const;
 export type BrickColor = keyof typeof BRICK;
+type Tone = { top: string; side: string; shine: string };
 
 /**
- * Eén nop van bovenaf: slagschaduw naar rechtsonder, een zijkant (hoogte), een
- * bovenvlak met zachte verloop-glans en een lichtrandje linksboven.
+ * Eén nop van bovenaf, zoals op een echte bouwplaat: dezelfde kleur als de plaat,
+ * zichtbaar door een zachte schaduw rechtsonder en een glansrand linksboven.
+ * Bewust subtiel: te harde noppen ogen goedkoop.
  */
-function stud(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: { top: string; side: string; shine: string }) {
-  // Slagschaduw: twee lagen voor een zachte rand.
-  ctx.fillStyle = "rgba(0,0,0,0.16)";
+function stud(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: Tone, strength = 1) {
+  // Zachte slagschaduw naar rechtsonder.
+  ctx.fillStyle = `rgba(0,0,0,${0.12 * strength})`;
   ctx.beginPath();
-  ctx.arc(x + r * 0.28, y + r * 0.36, r * 1.08, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.22, y + r * 0.3, r * 1.02, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "rgba(0,0,0,0.14)";
-  ctx.beginPath();
-  ctx.arc(x + r * 0.16, y + r * 0.22, r, 0, Math.PI * 2);
-  ctx.fill();
-  // Zijkant van de nop (de cilinder).
+  // Zijkant van de nop (cilinder), net iets donkerder dan de plaat.
   ctx.fillStyle = c.side;
   ctx.beginPath();
-  ctx.arc(x, y + r * 0.16, r, 0, Math.PI * 2);
+  ctx.arc(x, y + r * 0.12, r, 0, Math.PI * 2);
   ctx.fill();
-  // Bovenvlak met glans linksboven.
-  const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.1, x, y, r);
+  // Bovenvlak: vlakke kleur met een zachte glans linksboven.
+  const g = ctx.createRadialGradient(x - r * 0.45, y - r * 0.5, 0, x - r * 0.1, y - r * 0.1, r * 1.05);
   g.addColorStop(0, c.shine);
-  g.addColorStop(0.55, c.top);
+  g.addColorStop(0.5, c.top);
   g.addColorStop(1, c.top);
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.arc(x, y, r * 0.9, 0, Math.PI * 2);
+  ctx.arc(x, y, r * 0.92, 0, Math.PI * 2);
   ctx.fill();
-  // Dun lichtrandje linksboven, donker randje rechtsonder.
-  ctx.lineWidth = Math.max(0.6, r * 0.12);
-  ctx.strokeStyle = "rgba(255,255,255,0.55)";
+  // Glansrandje linksboven.
+  ctx.lineWidth = Math.max(0.5, r * 0.1);
+  ctx.strokeStyle = `rgba(255,255,255,${0.45 * strength})`;
   ctx.beginPath();
-  ctx.arc(x, y, r * 0.84, Math.PI * 0.95, Math.PI * 1.65);
-  ctx.stroke();
-  ctx.strokeStyle = "rgba(0,0,0,0.18)";
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.88, Math.PI * 0.05, Math.PI * 0.75);
+  ctx.arc(x, y, r * 0.86, Math.PI * 1.0, Math.PI * 1.6);
   ctx.stroke();
 }
 
+type Def = { size: number; draw: Draw };
+
 /** Een grondplaat: effen kleur met een regelmatig raster noppen (naadloos herhaalbaar). */
-function baseplate(color: BrickColor, extra?: (ctx: CanvasRenderingContext2D, s: number) => void): { size: number; draw: Draw } {
+function baseplate(color: BrickColor, extra?: (ctx: CanvasRenderingContext2D, s: number) => void, strength = 1): Def {
   return {
     size: STUD * 2,
     draw: (ctx, s) => {
       const c = BRICK[color];
       ctx.fillStyle = c.top;
       ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) stud(ctx, STUD * (i + 0.5), STUD * (j + 0.5), STUD * 0.3, c);
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) stud(ctx, STUD * (i + 0.5), STUD * (j + 0.5), STUD * 0.3, c, strength);
       extra?.(ctx, s);
     },
   };
 }
 
 /**
- * Bakstenen voor de blokjes (gebouwen). MapLibre legt hetzelfde patroon op dak en
- * gevels. Daarom: noppen (van bovenaf zie je vooral daken, en die horen noppen te
- * hebben) plus een lichte en donkere naad per laag, zodat de gevels als
- * gestapelde stenen lezen als je schuin kijkt (navigatie).
+ * Muur van een huisje: gestapelde stenen (naad per laag) met raampjes van
+ * doorzichtig blauw in een wit kozijn. Alleen te zien als je schuin kijkt.
  */
-function bricks(color: BrickColor): { size: number; draw: Draw } {
+function wall(color: BrickColor): Def {
   return {
     size: STUD * 2,
     draw: (ctx, s) => {
       const c = BRICK[color];
       ctx.fillStyle = c.top;
       ctx.fillRect(0, 0, s, s);
-      // Naden tussen de lagen: licht randje boven, donker randje onder.
-      for (let row = 0; row < 2; row++) {
-        const y = row * STUD;
-        ctx.fillStyle = "rgba(255,255,255,0.25)";
-        ctx.fillRect(0, y, s, 1);
-        ctx.fillStyle = "rgba(0,0,0,0.22)";
-        ctx.fillRect(0, y + STUD - 1.2, s, 1.2);
+      // Naden tussen de lagen.
+      for (let y = 0; y < s; y += STUD) {
+        ctx.fillStyle = "rgba(255,255,255,0.3)";
+        ctx.fillRect(0, y, s, 0.8);
+        ctx.fillStyle = "rgba(0,0,0,0.13)";
+        ctx.fillRect(0, y + STUD - 1, s, 1);
       }
-      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) stud(ctx, STUD * (i + 0.5), STUD * (j + 0.5), STUD * 0.3, c);
+      // Raam: kozijn, glas met verloop en een glansstreepje.
+      // Raam in verhouding tot de tegel (2×2 noppen).
+      const wx = s * 0.28, wy = s * 0.19, ww = s * 0.44, wh = s * 0.38;
+      ctx.fillStyle = color === "white" ? "#c9ced2" : "#ffffff";
+      ctx.fillRect(wx - 1.5, wy - 1.5, ww + 3, wh + 3);
+      const g = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+      g.addColorStop(0, "#9fd0f2");
+      g.addColorStop(1, "#3f86c9");
+      ctx.fillStyle = g;
+      ctx.fillRect(wx, wy, ww, wh);
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.fillRect(wx + ww * 0.14, wy + wh * 0.12, ww * 0.2, wh * 0.76);
+      ctx.fillStyle = "rgba(0,0,0,0.15)";
+      ctx.fillRect(wx + ww / 2 - 0.5, wy, 1, wh);
     },
   };
 }
 
 /** Bos: donkergroene plaat met ronde boomkruinen (2×2 ronde stenen) in verspringend raster. */
-function trees(): { size: number; draw: Draw } {
+function trees(): Def {
   return {
     size: STUD * 2,
     draw: (ctx, s) => {
-      const base = BRICK.darkGreen;
-      ctx.fillStyle = base.side;
+      ctx.fillStyle = BRICK.darkGreen.side;
       ctx.fillRect(0, 0, s, s);
-      const crown = { top: "#2e8f4a", side: "#1a5e30", shine: "#6cc488" };
-      // Vier kruinen: midden + de hoeken (die samen naadloos een verspringend raster maken).
+      const crown: Tone = { top: "#2c8a45", side: "#1d6233", shine: "#62b87c" };
       const pts: [number, number][] = [[s / 2, s / 2], [0, 0], [s, 0], [0, s], [s, s]];
       for (const [x, y] of pts) {
         stud(ctx, x, y, STUD * 0.62, crown);
-        // Kleine nop bovenop de kruin.
         stud(ctx, x, y, STUD * 0.2, crown);
       }
+    },
+  };
+}
+
+/**
+ * Losse boom (icoon) voor langs parken en straten: een ronde kruin van bovenaf
+ * met vier noppen erop. Geen schuine schaduw in het icoon, zodat hij er bij elke
+ * draaiing van de kaart goed uitziet; de schaduw is rondom.
+ */
+function treeIcon(): Def {
+  return {
+    size: 28,
+    draw: (ctx, s) => {
+      const c = s / 2;
+      const crown: Tone = { top: "#2f9148", side: "#1f6a35", shine: "#6fc487" };
+      // Schaduw rondom op de grond.
+      const sh = ctx.createRadialGradient(c, c + 1.5, 6, c, c + 1.5, 13.5);
+      sh.addColorStop(0, "rgba(0,0,0,0.35)");
+      sh.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = sh;
+      ctx.fillRect(0, 0, s, s);
+      // Kruin als ronde 2×2-steen.
+      ctx.fillStyle = crown.side;
+      ctx.beginPath();
+      ctx.arc(c, c + 1, 10, 0, Math.PI * 2);
+      ctx.fill();
+      const g = ctx.createRadialGradient(c - 3.5, c - 4, 1, c, c, 10);
+      g.addColorStop(0, crown.shine);
+      g.addColorStop(0.6, crown.top);
+      g.addColorStop(1, crown.top);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(c, c, 9.4, 0, Math.PI * 2);
+      ctx.fill();
+      for (const [dx, dy] of [[-3.6, -3.6], [3.6, -3.6], [-3.6, 3.6], [3.6, 3.6]]) stud(ctx, c + dx, c + dy, 2.5, crown, 0.8);
     },
   };
 }
@@ -148,24 +193,44 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   "brick-plate-tan": baseplate("tan"),
   "brick-plate-grey": baseplate("lightGrey"),
   "brick-plate-white": baseplate("white"),
-  // Water: blauw met noppen en een schuine glansstreep (glanzend plastic).
+  "brick-plate-track": baseplate("trackRed"),
+  // Stoep: lichtgrijze tegels met een fijn voegje (glad, zonder noppen).
+  "brick-tile-grey": {
+    size: STUD * 2,
+    draw: (ctx, s) => {
+      ctx.fillStyle = "#b9bdc0";
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = "rgba(0,0,0,0.12)";
+      ctx.fillRect(0, STUD - 0.5, s, 1);
+      ctx.fillRect(STUD - 0.5, 0, 1, s);
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.fillRect(0, 0, s, 0.8);
+      ctx.fillRect(0, STUD + 0.5, s, 0.8);
+    },
+  },
+  // Water: blauw met noppen en een zachte glans (glanzend plastic).
   "brick-plate-blue": baseplate("blue", (ctx, s) => {
     const g = ctx.createLinearGradient(0, s, s, 0);
     g.addColorStop(0, "rgba(255,255,255,0)");
     g.addColorStop(0.45, "rgba(255,255,255,0)");
-    g.addColorStop(0.5, "rgba(255,255,255,0.10)");
+    g.addColorStop(0.5, "rgba(255,255,255,0.08)");
     g.addColorStop(0.55, "rgba(255,255,255,0)");
     g.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, s, s);
   }),
   "brick-trees": trees(),
-  /* --- Blokjes: bakstenen voor gebouwen --- */
-  "brick-wall-red": bricks("red"),
-  "brick-wall-yellow": bricks("yellow"),
-  "brick-wall-blue": bricks("blue"),
-  "brick-wall-white": bricks("white"),
-  "brick-wall-green": bricks("darkGreen"),
+  "brick-tree": treeIcon(),
+  /* --- Blokjes: huisjes (muren met raampjes, daken met noppen) --- */
+  "brick-wall-white": wall("white"),
+  "brick-wall-grey": wall("lightGrey"),
+  "brick-wall-tan": wall("tan"),
+  "brick-wall-yellow": wall("yellow"),
+  "brick-roof-red": baseplate("red"),
+  "brick-roof-blue": baseplate("blue"),
+  "brick-roof-yellow": baseplate("yellow"),
+  "brick-roof-white": baseplate("white"),
+  "brick-roof-orange": baseplate("orange"),
   "candy-sprinkles": {
     size: 96,
     draw: (ctx, s) => {
@@ -244,7 +309,7 @@ export function hasPattern(id: string) {
  * Nodig omdat MapLibre een achtergrondpatroon niet via "styleimagemissing" opvraagt:
  * die moeten we vooraf toevoegen.
  */
-export function patternsInStyle(layers: { paint?: unknown }[]): string[] {
+export function patternsInStyle(layers: { paint?: unknown; layout?: unknown }[]): string[] {
   const out = new Set<string>();
   const walk = (v: unknown) => {
     if (typeof v === "string") {
@@ -254,6 +319,9 @@ export function patternsInStyle(layers: { paint?: unknown }[]): string[] {
   for (const l of layers) {
     const paint = (l.paint ?? {}) as Record<string, unknown>;
     for (const [k, v] of Object.entries(paint)) if (k.endsWith("-pattern")) walk(v);
+    // Iconen (zoals de boompjes) horen er ook bij.
+    const layout = (l.layout ?? {}) as Record<string, unknown>;
+    if (layout["icon-image"]) walk(layout["icon-image"]);
   }
   return [...out];
 }
