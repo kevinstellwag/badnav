@@ -185,6 +185,91 @@ function treeIcon(): Def {
   };
 }
 
+/* ================================================================= Avondstad
+ * Texturen voor de rij-weergave in de stijl van een klassieke 3D-stadsgame bij
+ * zonsondergang: korrelige grond, olijfgroen gras, asfalt en gevels van stucwerk
+ * met ramen. Allemaal met zacht "ruis" (vlekjes), zodat vlakken niet plastic ogen.
+ */
+
+/** Vlakke kleur met fijne vlekjes (licht en donker), naadloos herhaalbaar. */
+function grain(base: string, seed: number, amount: number, size = 64, dark = 0.12, light = 0.08): Def {
+  return {
+    size,
+    draw: (ctx, s) => {
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, s, s);
+      const rnd = seeded(seed);
+      for (let i = 0; i < amount; i++) {
+        const r = 0.4 + rnd() * 1.4;
+        ctx.fillStyle = rnd() > 0.5 ? `rgba(0,0,0,${dark * rnd()})` : `rgba(255,255,255,${light * rnd()})`;
+        ctx.fillRect(rnd() * s, rnd() * s, r, r);
+      }
+      // Een paar grotere, zachte vlekken voor variatie.
+      for (let i = 0; i < 6; i++) {
+        const x = rnd() * s, y = rnd() * s, r = 6 + rnd() * 12;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, rnd() > 0.5 ? "rgba(0,0,0,0.06)" : "rgba(255,240,200,0.06)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, s, s);
+      }
+    },
+  };
+}
+
+/**
+ * Gevel: stucwerk met een rij ramen per verdieping. Een deel van de ramen brandt
+ * warm (avond), de rest weerspiegelt de oranje lucht.
+ */
+function facade(base: string, seed: number): Def {
+  // Groot (128 px): bij de lage rij-camera zijn ramen dan ~1 m breed, niet baksteen-klein.
+  return {
+    size: 128,
+    draw: (ctx, s) => {
+      grain(base, seed, 700, 128, 0.1, 0.06).draw(ctx, s);
+      const rnd = seeded(seed + 7);
+      // Twee verdiepingen per tegel, met een lijst ertussen.
+      for (const fy of [0, 64]) {
+        ctx.fillStyle = "rgba(0,0,0,0.14)";
+        ctx.fillRect(0, fy + 60, s, 4);
+        ctx.fillStyle = "rgba(255,240,210,0.18)";
+        ctx.fillRect(0, fy + 58, s, 2);
+        for (const wx of [14, 74]) {
+          const lit = rnd() < 0.3;
+          const wy = fy + 12, ww = 40, wh = 38;
+          // Kozijn en vensterbank.
+          ctx.fillStyle = "rgba(70,52,36,0.75)";
+          ctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+          ctx.fillStyle = "rgba(255,245,225,0.55)";
+          ctx.fillRect(wx - 5, wy + wh + 2, ww + 10, 3);
+          const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+          if (lit) {
+            g.addColorStop(0, "#ffe6a8");
+            g.addColorStop(1, "#eaa24a");
+          } else {
+            g.addColorStop(0, "#d89a68");
+            g.addColorStop(0.45, "#6a5c55");
+            g.addColorStop(1, "#2c3035");
+          }
+          ctx.fillStyle = g;
+          ctx.fillRect(wx, wy, ww, wh);
+          // Roede (kruis) en een schuine weerspiegeling.
+          ctx.fillStyle = "rgba(55,40,28,0.8)";
+          ctx.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+          ctx.fillRect(wx, wy + wh * 0.42, ww, 3);
+          ctx.fillStyle = "rgba(255,255,255,0.16)";
+          ctx.beginPath();
+          ctx.moveTo(wx + 4, wy + wh);
+          ctx.lineTo(wx + 14, wy);
+          ctx.lineTo(wx + 20, wy);
+          ctx.lineTo(wx + 10, wy + wh);
+          ctx.fill();
+        }
+      }
+    },
+  };
+}
+
 const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   /* --- Blokjes: grondplaten met noppen --- */
   "brick-plate-green": baseplate("green"),
@@ -231,6 +316,21 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   "brick-roof-yellow": baseplate("yellow"),
   "brick-roof-white": baseplate("white"),
   "brick-roof-orange": baseplate("orange"),
+  /* --- Avondstad --- */
+  "sa-ground": grain("#a58d62", 3, 900, 96),
+  "sa-grass": grain("#6f7a3d", 5, 1100, 96, 0.16, 0.07),
+  "sa-wood": grain("#55622f", 9, 1100, 96, 0.18, 0.05),
+  "sa-dirt": grain("#b49a6a", 11, 700, 96),
+  "sa-asphalt": grain("#4f4c48", 17, 700, 64, 0.2, 0.06),
+  "sa-concrete": grain("#b8ad94", 19, 500, 64, 0.12, 0.08),
+  "sa-water": grain("#3c6a74", 23, 400, 96, 0.08, 0.1),
+  "sa-wall-beige": facade("#d3bf98", 31),
+  "sa-wall-peach": facade("#c9a183", 37),
+  "sa-wall-sage": facade("#9eab92", 41),
+  "sa-wall-sand": facade("#d7b98a", 43),
+  "sa-wall-grey": facade("#a9a397", 47),
+  "sa-roof-tar": grain("#5a4d43", 51, 300, 32, 0.2, 0.05),
+  "sa-roof-grey": grain("#6d6862", 53, 300, 32, 0.2, 0.05),
   "candy-sprinkles": {
     size: 96,
     draw: (ctx, s) => {

@@ -105,6 +105,8 @@ export interface Messages {
     more: string;
   };
   kinds: Record<StopKind, string>;
+  /** Korte teksten voor het zwevende afslagbord in de rij-weergave. */
+  sign: { left: string; right: string; straight: string; slightLeft: string; slightRight: string; uturn: string; roundabout: (n?: number) => string; arrive: string };
   mapStyle: {
     title: string;
     sub: string;
@@ -360,6 +362,16 @@ const nl: Messages = {
     remove: "Uit de route halen",
     more: "Info",
   },
+  sign: {
+    left: "Links af",
+    right: "Rechts af",
+    straight: "Rechtdoor",
+    slightLeft: "Links aanhouden",
+    slightRight: "Rechts aanhouden",
+    uturn: "Keren",
+    roundabout: (n) => (n ? `Rotonde: afslag ${n}` : "Rotonde"),
+    arrive: "Bestemming",
+  },
   kinds: {
     custom: "Tussenstop",
     view: "Uitzichtpunt",
@@ -381,12 +393,13 @@ const nl: Messages = {
       explore: { label: "Ontdekken", sub: "Toont waar je al reed" },
       candy: { label: "Snoep", sub: "Speels en kleurrijk" },
       lego: { label: "Blokjes", sub: "Bouwstenen-stijl" },
+      drive: { label: "Avondstad", sub: "3D rijden, achter de auto" },
       zombie: { label: "Nacht", sub: "Donker en sfeervol" },
       space: { label: "Neon", sub: "Sterren en neon" },
     },
     vehicle: "Positiepijl",
     vehicleAuto: "Bij weergave",
-    vehicles: { arrow: "Pijl", rover: "Jeep", candy: "Snoepkar", lego: "Blokauto", zombie: "Nachtauto", spaceship: "Ruimteschip" },
+    vehicles: { arrow: "Pijl", rover: "Jeep", candy: "Snoepkar", lego: "Blokauto", sedan: "Sedan", zombie: "Nachtauto", spaceship: "Ruimteschip" },
     exploreKm: (km) => `${km} ontdekt`,
     exploreClear: "Ontdekte kaart wissen",
     exploreEmpty: "Nog niets ontdekt. Rij een route en de kaart kleurt mee.",
@@ -635,6 +648,16 @@ const en: Messages = {
     remove: "Remove from route",
     more: "Info",
   },
+  sign: {
+    left: "Turn left",
+    right: "Turn right",
+    straight: "Straight on",
+    slightLeft: "Keep left",
+    slightRight: "Keep right",
+    uturn: "U-turn",
+    roundabout: (n) => (n ? `Roundabout: exit ${n}` : "Roundabout"),
+    arrive: "Destination",
+  },
   kinds: {
     custom: "Stop",
     view: "Viewpoint",
@@ -656,12 +679,13 @@ const en: Messages = {
       explore: { label: "Explore", sub: "Shows where you've driven" },
       candy: { label: "Candy", sub: "Playful and colourful" },
       lego: { label: "Blocks", sub: "Building-brick style" },
+      drive: { label: "Sunset city", sub: "3D driving, behind the car" },
       zombie: { label: "Night", sub: "Dark and moody" },
       space: { label: "Neon", sub: "Stars and neon" },
     },
     vehicle: "Position marker",
     vehicleAuto: "Match style",
-    vehicles: { arrow: "Arrow", rover: "Jeep", candy: "Candy cart", lego: "Block car", zombie: "Night car", spaceship: "Spaceship" },
+    vehicles: { arrow: "Arrow", rover: "Jeep", candy: "Candy cart", lego: "Block car", sedan: "Sedan", zombie: "Night car", spaceship: "Spaceship" },
     exploreKm: (km) => `${km} explored`,
     exploreClear: "Clear explored map",
     exploreEmpty: "Nothing explored yet. Drive a route and the map fills in.",

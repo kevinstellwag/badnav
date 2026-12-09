@@ -4,8 +4,8 @@ import type { MapTheme } from "./mapstyle";
  * Voertuigen voor op de kaart, van bovenaf gezien en met de neus naar boven
  * (noorden). MapLibre draait ze mee met je rijrichting.
  */
-export type VehicleId = "arrow" | "rover" | "candy" | "lego" | "zombie" | "spaceship";
-export const VEHICLES: VehicleId[] = ["arrow", "rover", "candy", "lego", "zombie", "spaceship"];
+export type VehicleId = "arrow" | "rover" | "candy" | "lego" | "sedan" | "zombie" | "spaceship";
+export const VEHICLES: VehicleId[] = ["arrow", "rover", "sedan", "candy", "lego", "zombie", "spaceship"];
 
 /** Bij elk kaartthema hoort standaard een voertuig. */
 export const THEME_VEHICLE: Record<MapTheme, VehicleId> = {
@@ -13,6 +13,7 @@ export const THEME_VEHICLE: Record<MapTheme, VehicleId> = {
   explore: "rover",
   candy: "candy",
   lego: "lego",
+  drive: "sedan",
   zombie: "zombie",
   space: "spaceship",
 };
@@ -93,6 +94,19 @@ const SVG: Record<VehicleId, string> = {
     <circle cx="31.5" cy="31.5" r="3.4" fill="none" stroke="#1b2a34" stroke-width="1.6"/>
     <rect x="26" y="35" width="11" height="5" rx="1" fill="#1b2a34"/>
     ${[46, 53].map((y) => [21.5, 31.5, 41.5].map((x) => legoStud(x, y, "#c91a09", "#8f1206", 3.1)).join("")).join("")}`,
+
+  /* Sedan uit de jaren '80 van bovenaf (hoort bij Avondstad; in 3D rijdt hetzelfde model). */
+  sedan: `
+    ${shadow}
+    ${wheel(14, 12, "#151515")}${wheel(42, 12, "#151515")}${wheel(14, 42, "#151515")}${wheel(42, 42, "#151515")}
+    <rect x="18" y="4" width="28" height="57" rx="5" fill="#3f5f45" stroke="#1f3024" stroke-width="1.6"/>
+    <rect x="20" y="8" width="24" height="12" rx="2" fill="#4a6d50"/>
+    <path d="M20.5 21 H43.5 L41.5 27 H22.5 Z" fill="#1d2328"/>
+    <rect x="22" y="27" width="20" height="13" rx="1.5" fill="#466a4c"/>
+    <path d="M22.5 40 H41.5 L43 45 H21 Z" fill="#1d2328"/>
+    <rect x="20" y="46" width="24" height="11" rx="2" fill="#4a6d50"/>
+    <rect x="19.5" y="5" width="6" height="2.4" rx="1" fill="#fff3c4"/><rect x="38.5" y="5" width="6" height="2.4" rx="1" fill="#fff3c4"/>
+    <rect x="19.5" y="58" width="6" height="2.4" rx="1" fill="#e0281f"/><rect x="38.5" y="58" width="6" height="2.4" rx="1" fill="#e0281f"/>`,
 
   /* Roestige zombie-auto met gebarsten ruit, slijm en een hand. */
   zombie: `
