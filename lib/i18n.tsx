@@ -140,6 +140,7 @@ export interface Messages {
     close: string;
     items: Record<keyof Prefs, { title: string; sub: string }>;
     simulate: { title: string; sub: string };
+    voice: { title: string; sub: string };
   };
   nav: {
     rerouting: string;
@@ -445,6 +446,7 @@ const nl: Messages = {
       avoidFerries: { title: "Ponten vermijden", sub: "Geen veerponten in de route." },
     },
     simulate: { title: "Rit simuleren", sub: "Rijdt de route versneld af, handig om de navigatie te bekijken." },
+    voice: { title: "Gesproken aanwijzingen", sub: "Staat dit uit, dan start de navigatie zonder geluid. Onderweg kun je het nog aanzetten." },
   },
   nav: {
     rerouting: "Route wordt aangepast…",
@@ -740,6 +742,7 @@ const en: Messages = {
       avoidFerries: { title: "Avoid ferries", sub: "No ferry crossings on your route." },
     },
     simulate: { title: "Simulate drive", sub: "Plays the route back at speed, useful for previewing navigation." },
+    voice: { title: "Spoken directions", sub: "When off, navigation starts silently. You can still turn it on during the drive." },
   },
   nav: {
     rerouting: "Updating route…",
