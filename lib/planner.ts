@@ -205,6 +205,11 @@ export interface PlanInput {
   avoidIds?: Set<string>;
   /** Stops die je zelf hebt weggehaald. */
   removedIds?: Set<string>;
+  /**
+   * Alleen deze automatisch gekozen stops houden en géén nieuwe kiezen
+   * (na het weghalen van een stop: de rest blijft staan, er komt niets voor in de plaats).
+   */
+  keepIds?: Set<string>;
   signal?: AbortSignal;
   onStage?: (stage: "fastest" | "places" | "route") => void;
 }
@@ -222,7 +227,7 @@ interface Variant {
 }
 
 export async function planRoute(input: PlanInput): Promise<Plan> {
-  const { start, end, via, style, prefs, locale, seed, avoidIds = new Set(), removedIds = new Set(), signal, onStage } = input;
+  const { start, end, via, style, prefs, locale, seed, avoidIds = new Set(), removedIds = new Set(), keepIds, signal, onStage } = input;
   const cfg = STYLES[style];
   const rnd = mulberry32(seed);
   const region = regionConfig(regionFromCoord(start.coord));
@@ -356,7 +361,11 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
         ? haversine(o.stop.coord, c.stop.coord) > minGap * 0.5 // koffie vlak na je eigen stop mag
         : Math.abs(o.t - c.t) > 0.08 && haversine(o.stop.coord, c.stop.coord) > minGap,
     );
-  for (let guard = 0; guard < 12 && highlights.length < wantStops; guard++) {
+  if (keepIds) {
+    // Vastgezette stops: precies de stops die er nog stonden, in volgorde langs de route.
+    for (const c of all) if (keepIds.has(c.stop.id) && !removedIds.has(c.stop.id)) highlights.push(c);
+  }
+  for (let guard = 0; !keepIds && guard < 12 && highlights.length < wantStops; guard++) {
     const pool = stopPool
       .filter((c) => !highlights.includes(c))
       .filter((c) => (highlights.filter((x) => x.poi.kind === c.poi.kind).length < (MAX_PER_KIND[c.poi.kind] ?? 2)))
@@ -457,7 +466,8 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     }
     variants = results.filter((v): v is Variant => v != null);
     const fits = variants.some((v) => v.ratio <= maxRatio * 1.05);
-    if (fits || !hl.length) break;
+    // Vastgezette stops nooit wegstrepen of inruilen.
+    if (fits || !hl.length || keepIds) break;
     if (hl.length === 1) {
       // Nooit alle stops wegstrepen: ruil de laatste hooguit in voor de dichtstbijzijnde passende plek.
       const nearest = stopPool.filter((c) => c !== hl[0] && c.score >= 1.5 && c.extra < hl[0].extra * 0.7).sort((a, b) => a.extra - b.extra)[0];
@@ -470,7 +480,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   }
 
   // Lukt geen enkele variant (bijv. een plek zonder bereikbare weg)? Dan de stops één voor één proberen.
-  if (!variants.length && hl.length) {
+  if (!variants.length && hl.length && !keepIds) {
     for (const c of [...hl].sort((a, b) => b.score - a.score)) {
       const v = await evaluate([c], [], false).catch(() => null);
       if (v) {
@@ -513,11 +523,11 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   // 8. Notities: eerlijk zeggen wat er wel en niet lukte.
   const notes: string[] = [];
   if (degraded) notes.push(notesText.placesDown);
-  else if (wantStops > 0 && !stops.some((s) => !s.custom)) notes.push(notesText.nothingFound);
-  if (categories.includes("ferry") && style !== "scenic" && !degraded && !stops.some((s) => s.kind === "ferry") && route.ferries === 0 && stopPool.length)
+  else if (!keepIds && wantStops > 0 && !stops.some((s) => !s.custom)) notes.push(notesText.nothingFound);
+  if (!keepIds && categories.includes("ferry") && style !== "scenic" && !degraded && !stops.some((s) => s.kind === "ferry") && route.ferries === 0 && stopPool.length)
     notes.push(notesText.noFerry);
   if (baseExclude.length && route.excluded.length < baseExclude.length) notes.push(notesText.excludeIgnored);
-  if (best.ratio < 1.02 && best.items.every((i) => !i.silent) && !stops.some((s) => !s.custom) && scorer.hasContext && !notes.includes(notesText.nothingFound))
+  if (!keepIds && best.ratio < 1.02 && best.items.every((i) => !i.silent) && !stops.some((s) => !s.custom) && scorer.hasContext && !notes.includes(notesText.nothingFound))
     notes.push(notesText.alreadyBest);
 
   // 9. Onderweg: mooie plekken vlak langs de route, de mooiste eerst.
