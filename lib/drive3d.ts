@@ -23,6 +23,7 @@ import maplibregl, { type CustomLayerInterface, type Map as MLMap } from "maplib
 import type { LngLat, RouteResult, RouteStep } from "./types";
 import { CAR_SPECS, type CarId, type CarSpec } from "./cars";
 export { LANE_OFFSET, offsetPoint } from "./lane";
+import { LANE_OFFSET } from "./lane";
 
 export interface DriveState {
   /** Positie van de auto (al op de rijstrook). */
@@ -40,6 +41,9 @@ export interface DriveState {
   label: string;
   /** Afstandstekst: "120 m". */
   distLabel: string;
+  /** Komende stops (lichtbakens) en de bestemming. */
+  stops?: { coord: LngLat; color: string }[];
+  destination?: LngLat;
 }
 
 /* ------------------------------------------------------------- hulpjes */
@@ -159,6 +163,8 @@ const CG = 0.55;
 
 function buildVehicle(spec: CarSpec): Vehicle {
   const root = new THREE.Group();
+  // Eerst kantelen (helling van een brug) om de eigen as, dan pas draaien naar de rijrichting.
+  root.rotation.order = "ZXY";
   const body = new THREE.Group();
   body.position.z = CG;
   root.add(body);
@@ -323,6 +329,9 @@ function buildVehicle(spec: CarSpec): Vehicle {
   root.add(shadow);
   return { root, body, wheels, tail, brakeGlow, headGlow: [flare, beam], lightsOn: false, spec };
 }
+
+/** Breedte van het wegdek per wegklasse (m), gelijk aan de kaartstijl. */
+const ROAD_W: Record<string, number> = { service: 4, track: 4, minor: 7, tertiary: 9, secondary: 9, primary: 11, trunk: 11, motorway: 15 };
 
 /** Kleine pseudo-willekeur op een geheel getal (voor hobbels in de weg). */
 const hash = (n: number) => {
@@ -494,6 +503,10 @@ interface WorldCfg {
   sign: "game" | "card"; cardDark: boolean;
   shake: number; bumps: number;
   sky: string[]; envIntensity: number;
+  /** Bruggen: wegdek, beton (zijkanten, stoep, pijlers) en belijning; gidslijn op de brug. */
+  bridge: { road: number; side: number; mark: number; doubleCenter: boolean };
+  route: number;
+  destination: number;
 }
 const SUNSET: WorldCfg = {
   hemi: [0xffe2b8, 0x5a4630, 1.6], sun: [0xffc27a, 2.2, -0.8, -0.6, 0.7],
@@ -504,6 +517,9 @@ const SUNSET: WorldCfg = {
   sign: "game", cardDark: false,
   shake: 1, bumps: 1,
   sky: ["#c9773f", "#f4b56c", "#ffe1a8", "#8a7656", "#4d4030"], envIntensity: 0.35,
+  bridge: { road: 0x4f4c48, side: 0xb8ad94, mark: 0xd8ae3a, doubleCenter: true },
+  route: 0xd94cf0,
+  destination: 0xff4d4d,
 };
 const CLEAN: WorldCfg = {
   hemi: [0xffffff, 0xe2ddd3, 2.6], sun: [0xfffaf0, 2.1, -0.5, -0.7, 1.0],
@@ -515,6 +531,9 @@ const CLEAN: WorldCfg = {
   // Rustig: nauwelijks trillen en hobbels, het blijft wel een auto met vering.
   shake: 0.15, bumps: 0.3,
   sky: ["#8fbfe9", "#cfe3f5", "#f4f8fb", "#c9c6bf", "#9b978f"], envIntensity: 0.45,
+  bridge: { road: 0xc9ccd1, side: 0xeeeeeb, mark: 0xffffff, doubleCenter: false },
+  route: 0x139168,
+  destination: 0xe0463b,
 };
 /**
  * Werelden: Avondstad (game-sfeer, veel details) en Strak (rustig, effen), elk
@@ -528,6 +547,7 @@ const WORLDS: Record<DriveWorld, WorldCfg> = {
     sunDisc: false, coneOpacity: 0.1, pools: true, headlights: true,
     treeLight: 0.6,
     sky: ["#070b1e", "#1b1f45", "#4a3060", "#16131a", "#0b0a0c"], envIntensity: 0.25,
+    bridge: { road: 0x24252b, side: 0x4a4a50, mark: 0x8f7a3a, doubleCenter: true },
   },
   clean: CLEAN,
   "clean-dark": {
@@ -537,6 +557,8 @@ const WORLDS: Record<DriveWorld, WorldCfg> = {
     lamp: { pole: 0x4a4f57, head: 0xfff1d6, headLit: true },
     treeLight: 0.45, cardDark: true,
     sky: ["#0d1526", "#1c2a40", "#2a3a52", "#15181d", "#0c0e11"], envIntensity: 0.3,
+    bridge: { road: 0x2e3238, side: 0x3d4249, mark: 0xaab0b8, doubleCenter: false },
+    route: 0x2fbf86,
   },
 };
 
@@ -706,6 +728,7 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
   const obstacles = (minX: number, minY: number, maxX: number, maxY: number, ll: [number, number, number, number]) => {
     const polys: [number, number][][] = [];
     const roads: [number, number][][] = [];
+    const bridgeParts: { cls: string; pts: [number, number][] }[] = [];
     const inBox = (c: [number, number]) => c[0] > minX - 30 && c[0] < maxX + 30 && c[1] > minY - 30 && c[1] < maxY + 30;
     // Eerst grof op lengte/breedte (goedkoop), pas daarna omrekenen naar meters.
     const nearLL = (r: number[][]) => r.some((c) => c[0] > ll[0] && c[0] < ll[2] && c[1] > ll[1] && c[1] < ll[3]);
@@ -722,16 +745,19 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
       for (const f of map.querySourceFeatures("openmaptiles", { sourceLayer: "transportation" })) {
         const g = f.geometry;
         const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+        const isBridge = f.properties?.brunnel === "bridge" && ROAD_W[f.properties?.class as string] != null;
         for (const l of lines) {
           if (!nearLL(l)) continue;
           const loc = l.map((c) => toLocal(c as LngLat));
-          if (loc.some(inBox)) roads.push(loc);
+          if (!loc.some(inBox)) continue;
+          roads.push(loc);
+          if (isBridge) bridgeParts.push({ cls: f.properties!.class as string, pts: loc });
         }
       }
     } catch {
       // Stijl nog niet klaar: dan zonder controle.
     }
-    return { polys, roads };
+    return { polys, roads, bridgeParts };
   };
   const insidePoly = (x: number, y: number, ring: [number, number][]) => {
     let inside = false;
@@ -750,6 +776,247 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
       best = Math.min(best, Math.hypot(ax + dx * t - x, ay + dy * t - y));
     }
     return best;
+  };
+
+  /* ---------------------------------------------- bruggen */
+  interface Bridge { pts: [number, number][]; acc: number[]; hw: number; w: number; H: number; ramp: number; box: [number, number, number, number] }
+  let bridges: Bridge[] = [];
+  const bridgeMats = {
+    road: new THREE.MeshLambertMaterial({ color: W.bridge.road, side: THREE.DoubleSide }),
+    side: new THREE.MeshLambertMaterial({ color: W.bridge.side, side: THREE.DoubleSide }),
+    mark: new THREE.MeshBasicMaterial({ color: W.bridge.mark }),
+  };
+  const bridgeMeshes = { road: new THREE.Mesh(new THREE.BufferGeometry(), bridgeMats.road), side: new THREE.Mesh(new THREE.BufferGeometry(), bridgeMats.side), mark: new THREE.Mesh(new THREE.BufferGeometry(), bridgeMats.mark) };
+  for (const m of Object.values(bridgeMeshes)) {
+    m.frustumCulled = false;
+    world.add(m);
+  }
+  const routeOnBridge = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: W.route, side: THREE.DoubleSide }));
+  routeOnBridge.frustumCulled = false;
+  world.add(routeOnBridge);
+
+  /** Hoogte van een brug op afstand s: rustige aanloop (zachte S-curve), vlak middenstuk. */
+  const bridgeH = (b: Bridge, s: number) => {
+    const L = b.acc[b.acc.length - 1];
+    const t = Math.min(1, Math.max(0, Math.min(s, L - s) / b.ramp));
+    return b.H * t * t * (3 - 2 * t);
+  };
+  /** Hoogte van het wegdek op (x, y): 0 op de grond, anders de brug. */
+  const elevAt = (x: number, y: number) => {
+    for (const b of bridges) {
+      if (x < b.box[0] || x > b.box[2] || y < b.box[1] || y > b.box[3]) continue;
+      let best = Infinity, at = 0;
+      for (let i = 1; i < b.pts.length; i++) {
+        const [ax, ay] = b.pts[i - 1], [bx, by] = b.pts[i];
+        const dx = bx - ax, dy = by - ay;
+        const len2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+        const d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+        if (d < best) { best = d; at = b.acc[i - 1] + Math.sqrt(len2) * t; }
+      }
+      if (best < b.hw + 0.3) return bridgeH(b, at);
+    }
+    return 0;
+  };
+
+  /** Brugstukken uit de kaarttegels: dubbele weg, aan elkaar plakken (tegels knippen ze op). */
+  const buildBridges = (parts: { cls: string; pts: [number, number][] }[]) => {
+    const seen = new Set<string>();
+    let segs = parts.filter((p) => {
+      const k = `${p.cls}:${p.pts.map(([x, y]) => `${Math.round(x / 3)},${Math.round(y / 3)}`).join(";")}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return p.pts.length > 1;
+    }).map((p) => ({ cls: p.cls, pts: [...p.pts] }));
+    const close = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1.5;
+    for (let merged = true; merged; ) {
+      merged = false;
+      outer: for (let i = 0; i < segs.length; i++) {
+        for (let j = 0; j < segs.length; j++) {
+          if (i === j || segs[i].cls !== segs[j].cls) continue;
+          const A = segs[i].pts, B = segs[j].pts;
+          let joined: [number, number][] | null = null;
+          if (close(A[A.length - 1], B[0])) joined = [...A, ...B.slice(1)];
+          else if (close(A[A.length - 1], B[B.length - 1])) joined = [...A, ...B.slice(0, -1).reverse()];
+          else if (close(A[0], B[B.length - 1])) joined = [...B, ...A.slice(1)];
+          else if (close(A[0], B[0])) joined = [...B.slice().reverse(), ...A.slice(1)];
+          if (joined) {
+            segs[i] = { cls: segs[i].cls, pts: joined };
+            segs.splice(j, 1);
+            merged = true;
+            break outer;
+          }
+        }
+      }
+    }
+    // Overlappende stukken (zelfde brug uit verschillende zoomniveaus): de langste houden.
+    segs.sort((a, b) => b.pts.length - a.pts.length);
+    segs = segs.filter((s, i) => !segs.slice(0, i).some((o) => o.cls === s.cls && s.pts.every((p) => o.pts.some((q) => close(p, q) || Math.hypot(p[0] - q[0], p[1] - q[1]) < 4))));
+
+    bridges = segs.map((sg) => {
+      const acc = [0];
+      for (let i = 1; i < sg.pts.length; i++) acc.push(acc[i - 1] + Math.hypot(sg.pts[i][0] - sg.pts[i - 1][0], sg.pts[i][1] - sg.pts[i - 1][1]));
+      const L = acc[acc.length - 1];
+      const w = ROAD_W[sg.cls];
+      const hw = w / 2 + (w >= 7 ? 3 : 1.2);
+      const H = L < 25 ? 0.5 + L * 0.04 : Math.min(7, Math.max(2.6, L * 0.07));
+      const xs = sg.pts.map((p) => p[0]), ys = sg.pts.map((p) => p[1]);
+      return { pts: sg.pts, acc, hw, w, H, ramp: Math.min(L / 2, 42), box: [Math.min(...xs) - hw - 2, Math.min(...ys) - hw - 2, Math.max(...xs) + hw + 2, Math.max(...ys) + hw + 2] as [number, number, number, number] };
+    });
+
+    // Geometrie: wegdek, stoepen, zijkanten, borstwering, belijning en pijlers.
+    const road: number[] = [], side: number[] = [], mark: number[] = [];
+    const quad = (out: number[], a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const box = (out: number[], cx: number, cy: number, ux: number, uy: number, len: number, wid: number, z0: number, z1: number) => {
+      const vx = -uy, vy = ux;
+      const P = (a: number, b: number, z: number) => [cx + ux * a + vx * b, cy + uy * a + vy * b, z];
+      const c = [[-len / 2, -wid / 2], [len / 2, -wid / 2], [len / 2, wid / 2], [-len / 2, wid / 2]];
+      for (let k = 0; k < 4; k++) {
+        const [a1, b1] = c[k], [a2, b2] = c[(k + 1) % 4];
+        quad(out, P(a1, b1, z0), P(a2, b2, z0), P(a2, b2, z1), P(a1, b1, z1));
+      }
+    };
+    for (const b of bridges) {
+      const L = b.acc[b.acc.length - 1];
+      const step = 2;
+      const samples: { x: number; y: number; nx: number; ny: number; h: number; s: number }[] = [];
+      for (let sd = 0; sd <= L + 0.01; sd += Math.min(step, L - sd || step)) {
+        let i = 1;
+        while (i < b.acc.length - 1 && b.acc[i] < sd) i++;
+        const [ax, ay] = b.pts[i - 1], [bx, by] = b.pts[i];
+        const seg = b.acc[i] - b.acc[i - 1] || 1;
+        const f = Math.max(0, Math.min(1, (sd - b.acc[i - 1]) / seg));
+        const dx = (bx - ax) / seg, dy = (by - ay) / seg;
+        samples.push({ x: ax + (bx - ax) * f, y: ay + (by - ay) * f, nx: dy, ny: -dx, h: bridgeH(b, sd), s: sd });
+        if (sd >= L) break;
+      }
+      const T = 0.85; // dikte van het brugdek
+      const PH = 0.95; // hoogte borstwering
+      const PW = 0.28; // dikte borstwering
+      for (let i = 1; i < samples.length; i++) {
+        const p = samples[i - 1], q = samples[i];
+        const at = (o: { x: number; y: number; nx: number; ny: number }, off: number, z: number) => [o.x + o.nx * off, o.y + o.ny * off, z];
+        const rw = b.w / 2;
+        // Wegdek en stoepen.
+        quad(road, at(p, -rw, p.h), at(p, rw, p.h), at(q, rw, q.h), at(q, -rw, q.h));
+        quad(side, at(p, rw, p.h + 0.12), at(p, b.hw, p.h + 0.12), at(q, b.hw, q.h + 0.12), at(q, rw, q.h + 0.12));
+        quad(side, at(p, -b.hw, p.h + 0.12), at(p, -rw, p.h + 0.12), at(q, -rw, q.h + 0.12), at(q, -b.hw, q.h + 0.12));
+        // Onderkant en zijkanten van het dek.
+        quad(side, at(p, -b.hw, p.h - T), at(p, b.hw, p.h - T), at(q, b.hw, q.h - T), at(q, -b.hw, q.h - T));
+        for (const sgn of [-1, 1]) {
+          const e = sgn * b.hw;
+          quad(side, at(p, e, p.h - T), at(q, e, q.h - T), at(q, e, q.h + PH), at(p, e, p.h + PH)); // buitenkant
+          const ei = sgn * (b.hw - PW);
+          quad(side, at(p, ei, p.h + 0.12), at(q, ei, q.h + 0.12), at(q, ei, q.h + PH), at(p, ei, p.h + PH)); // binnenkant
+          quad(side, at(p, ei, p.h + PH), at(q, ei, q.h + PH), at(q, e, q.h + PH), at(p, e, p.h + PH)); // bovenkant
+        }
+        // Belijning: gestreepte (Strak) of dubbele gele (Avondstad) middenlijn, en witte kantlijnen.
+        const mid = (p.s + q.s) / 2;
+        if (W.bridge.doubleCenter) {
+          for (const o of [-0.2, 0.2]) quad(mark, at(p, o - 0.07, p.h + 0.03), at(p, o + 0.07, p.h + 0.03), at(q, o + 0.07, q.h + 0.03), at(q, o - 0.07, q.h + 0.03));
+        } else if (Math.floor(mid / 3) % 2 === 0) {
+          quad(mark, at(p, -0.08, p.h + 0.03), at(p, 0.08, p.h + 0.03), at(q, 0.08, q.h + 0.03), at(q, -0.08, q.h + 0.03));
+        }
+        if (b.w >= 9) for (const sgn of [-1, 1]) {
+          const o = sgn * (rw - 0.45);
+          quad(mark, at(p, o - 0.07, p.h + 0.03), at(p, o + 0.07, p.h + 0.03), at(q, o + 0.07, q.h + 0.03), at(q, o - 0.07, q.h + 0.03));
+        }
+      }
+      // Pijlers: om de 20 m waar de brug hoog genoeg is.
+      for (const smp of samples) {
+        if (smp.h < 1.8 || Math.round(smp.s) % 20 > 1) continue;
+        box(side, smp.x, smp.y, -smp.ny, smp.nx, 1.3, b.hw * 1.3, 0, smp.h - T);
+      }
+    }
+    const setGeo = (m: THREE.Mesh, v: number[]) => {
+      m.geometry.dispose();
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+      g.computeVertexNormals();
+      m.geometry = g;
+    };
+    setGeo(bridgeMeshes.road, road);
+    setGeo(bridgeMeshes.side, side);
+    setGeo(bridgeMeshes.mark, mark);
+  };
+
+  /** De gidslijn loopt mee over bruggen (op de rijstrook, net boven het wegdek). */
+  const buildRouteOnBridges = (from: number, to: number) => {
+    const v: number[] = [];
+    if (bridges.length) {
+      let prev: { x: number; y: number; nx: number; ny: number; e: number } | null = null;
+      for (let d = from; d <= to; d += 1.5) {
+        const p = pointAt(d);
+        const nx = p.fy, ny = -p.fx;
+        const x = p.x + nx * LANE_OFFSET, y = p.y + ny * LANE_OFFSET;
+        const e = elevAt(x, y);
+        const cur = { x, y, nx, ny, e };
+        if (prev && prev.e > 0.15 && e > 0.15) {
+          const w = 0.7;
+          v.push(
+            prev.x - prev.nx * w, prev.y - prev.ny * w, prev.e + 0.07, prev.x + prev.nx * w, prev.y + prev.ny * w, prev.e + 0.07, x + nx * w, y + ny * w, e + 0.07,
+            prev.x - prev.nx * w, prev.y - prev.ny * w, prev.e + 0.07, x + nx * w, y + ny * w, e + 0.07, x - nx * w, y - ny * w, e + 0.07,
+          );
+        }
+        prev = cur;
+      }
+    }
+    routeOnBridge.geometry.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    routeOnBridge.geometry = g;
+  };
+
+  /* ---------------------------------------------- lichtbakens (stops en bestemming) */
+  const beaconTex = (() => {
+    const c = document.createElement("canvas");
+    c.width = 4;
+    c.height = 128;
+    const ctx = c.getContext("2d")!;
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, "rgba(255,255,255,0)");
+    g.addColorStop(0.65, "rgba(255,255,255,0.35)");
+    g.addColorStop(1, "rgba(255,255,255,0.9)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 4, 128);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const beacons = new THREE.Group();
+  world.add(beacons);
+  let beaconKey = "";
+  const beaconParts: { ring: THREE.Mesh; gem: THREE.Mesh }[] = [];
+  const buildBeacons = (list: { coord: LngLat; color: string | number; big?: boolean }[]) => {
+    const key = list.map((b) => `${b.coord[0].toFixed(5)},${b.coord[1].toFixed(5)}`).join("|");
+    if (key === beaconKey) return;
+    beaconKey = key;
+    disposeTree(beacons);
+    beacons.clear();
+    beaconParts.length = 0;
+    for (const b of list) {
+      const [x, y] = toLocal(b.coord);
+      const color = new THREE.Color(b.color);
+      const g = new THREE.Group();
+      g.position.set(x, y, 0);
+      // Lichtzuil: onderaan fel, naar boven toe vervagend.
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(b.big ? 1.3 : 0.9, b.big ? 1.3 : 0.9, 70, 28, 1, true).rotateX(Math.PI / 2).translate(0, 0, 35),
+        new THREE.MeshBasicMaterial({ map: beaconTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.85 }),
+      );
+      g.add(beam);
+      // Ring op de grond die zacht pulseert.
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.9, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, depthWrite: false }));
+      ring.position.z = 0.12;
+      g.add(ring);
+      // Draaiend icoontje boven de zuil.
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(b.big ? 1.6 : 1.1, 0), new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.2, emissive: color, emissiveIntensity: 0.35 }));
+      gem.scale.set(1, 1, 1.5);
+      gem.position.z = b.big ? 8 : 6;
+      g.add(gem);
+      beacons.add(g);
+      beaconParts.push({ ring, gem });
+    }
   };
 
   const tmpM = new THREE.Matrix4();
@@ -772,7 +1039,9 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
       return [mc.lng, mc.lat] as const;
     };
     const a = toLL(minX - 40, minY - 40), b = toLL(maxX + 40, maxY + 40);
-    const { polys, roads } = obstacles(minX, minY, maxX, maxY, [a[0], a[1], b[0], b[1]]);
+    const { polys, roads, bridgeParts } = obstacles(minX, minY, maxX, maxY, [a[0], a[1], b[0], b[1]]);
+    buildBridges(bridgeParts);
+    buildRouteOnBridges(from, to);
     const free = (x: number, y: number, clearRoad: number) => {
       for (const r of polys) if (insidePoly(x, y, r)) return false;
       for (const l of roads) if (distToLine(x, y, l) < clearRoad) return false;
@@ -921,6 +1190,7 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
   let state: DriveState | null = null;
   const t0 = performance.now();
   let lastFrame = t0;
+  let carZ = 0;
 
   const update = (s: DriveState) => {
     state = s;
@@ -977,7 +1247,28 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
       lastFrame = now;
       physics.step(car, dt, cx, cy, s.heading, (now - t0) / 1000);
       car.root.rotation.set(0, 0, (-s.heading * Math.PI) / 180);
+      // Over een brug: de auto rijdt mee omhoog (vloeiend), en kantelt mee met de helling.
+      const e = elevAt(cx, cy);
+      carZ += (e - carZ) * (1 - Math.exp(-dt * 10));
+      const h = (-s.heading * Math.PI) / 180;
+      const ahead = elevAt(cx - Math.sin(h) * 2, cy + Math.cos(h) * 2);
+      const behind = elevAt(cx + Math.sin(h) * 2, cy - Math.cos(h) * 2);
+      car.root.position.z = carZ;
+      car.root.rotation.x = Math.atan2(ahead - behind, 4);
       world.position.set(-cx, -cy, 0);
+
+      // Lichtbakens: stops in hun eigen kleur, bestemming groter in rood.
+      buildBeacons([
+        ...(s.stops ?? []).map((b) => ({ coord: b.coord, color: b.color })),
+        ...(s.destination ? [{ coord: s.destination, color: W.destination, big: true }] : []),
+      ]);
+      const tt = (performance.now() - t0) / 1000;
+      for (const [i, bp] of beaconParts.entries()) {
+        const k = 1 + 0.18 * Math.sin(tt * 2.4 + i);
+        bp.ring.scale.set(k, k, 1);
+        bp.gem.rotation.z = tt * 1.2 + i;
+        bp.gem.position.z = (bp.gem.position.z > 7 ? 8 : 6) + Math.sin(tt * 1.6 + i) * 0.3;
+      }
 
       // Zwevende pijl + tekst bij de volgende afslag.
       const t = (performance.now() - t0) / 1000;
@@ -1021,6 +1312,8 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: Dr
     layer,
     update,
     setCar,
+    /** Hoogte van de auto (m): op een brug hoger dan 0. De camera gaat mee omhoog. */
+    carElevation: () => carZ,
     dispose: () => disposeTree(scene),
   };
 }

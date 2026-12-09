@@ -951,6 +951,19 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
           },
         ] as LayerSpecification[])
       : []),
+    ...(theme === "clean3d"
+      ? ([
+          {
+            // Zachte contactschaduw rondom elk gebouw (zoals "ambient occlusion"): gebouwen staan echt op de grond.
+            id: "building-ao",
+            type: "line",
+            source: "openmaptiles",
+            "source-layer": "building",
+            minzoom: 15,
+            paint: { "line-color": dark ? "#000000" : "#4a4f55", "line-opacity": dark ? 0.35 : 0.16, "line-width": metres(2.4, 1), "line-blur": metres(2.4, 1) },
+          },
+        ] as LayerSpecification[])
+      : []),
     {
       id: "building",
       type: "fill",
