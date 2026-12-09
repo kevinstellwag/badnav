@@ -1,0 +1,543 @@
+/**
+ * Eigen kaartstijlen op de vector-tiles van OpenFreeMap (OpenMapTiles-schema).
+ * Eén generator, zes thema's: Standaard (licht/donker), Snoepland, Legoland,
+ * Zombieland, Space en Explore (Standaard + mist, zie MapView).
+ *
+ * Patronen (noppen, hagelslag, sterren, viezigheid) worden in de browser
+ * getekend, zie lib/patterns.ts.
+ */
+import type { StyleSpecification, LayerSpecification, ExpressionSpecification, FilterSpecification } from "maplibre-gl";
+
+export type MapTheme = "standard" | "candy" | "lego" | "zombie" | "space" | "explore";
+export const MAP_THEMES: MapTheme[] = ["standard", "explore", "candy", "lego", "zombie", "space"];
+
+const OFM_SOURCE = "https://tiles.openfreemap.org/planet";
+const OFM_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+
+/** Reserve als OpenFreeMap hapert: kant-en-klare CARTO-stijlen (zonder thema). */
+export const FALLBACK_STYLES = {
+  light: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
+  dark: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+};
+
+interface Palette {
+  background: string;
+  backgroundPattern?: string;
+  residential: string;
+  park: string;
+  wood: string;
+  grass: string;
+  farmland: string;
+  sand: string;
+  ice: string;
+  wetland: string;
+  water: string;
+  waterPattern?: string;
+  waterway: string;
+  building: string;
+  buildingLine: string;
+  /** Kleuren voor 3D-gebouwen; meerdere = afwisselend (Lego). */
+  extrusion: string[];
+  extrusionOpacity: number;
+  motorway: string;
+  motorwayCase: string;
+  major: string;
+  majorCase: string;
+  minor: string;
+  minorCase: string;
+  service: string;
+  rail: string;
+  boundary: string;
+  /** Witte middenstreep (Lego). */
+  centerLine?: string;
+  /** Gloed rond grote wegen (Space). */
+  roadGlow?: string;
+  label: string;
+  labelMajor: string;
+  labelHalo: string;
+  waterLabel: string;
+  uppercasePlaces?: boolean;
+}
+
+/** Kleuren van de route-lijn per thema. */
+export interface RouteColors {
+  line: string;
+  casing: string;
+  traveled: string;
+  glow?: string;
+  /** Streepjes bovenop de lijn (zuurstok in Snoepland). */
+  stripe?: string;
+  fastest: string;
+  fastestCase: string;
+}
+
+const STANDARD_LIGHT: Palette = {
+  background: "#f3f4f1",
+  residential: "#eceeea",
+  park: "#d4e9cf",
+  wood: "#c6e1be",
+  grass: "#dcecd5",
+  farmland: "#f1f2ea",
+  sand: "#f3ecd6",
+  ice: "#f7f9f9",
+  wetland: "#d3e8dc",
+  water: "#a9d3ea",
+  waterway: "#9ccbe4",
+  building: "#e3e4df",
+  buildingLine: "#d4d6d0",
+  extrusion: ["#e4e5e0"],
+  extrusionOpacity: 0.8,
+  motorway: "#f8d98f",
+  motorwayCase: "#d8b25c",
+  major: "#ffffff",
+  majorCase: "#cfd2cb",
+  minor: "#ffffff",
+  minorCase: "#dfe1dc",
+  service: "#fafbf9",
+  rail: "#b7bab4",
+  boundary: "#a3a79f",
+  label: "#4b514b",
+  labelMajor: "#23272a",
+  labelHalo: "#ffffff",
+  waterLabel: "#3a6f8f",
+};
+
+const STANDARD_DARK: Palette = {
+  background: "#171a19",
+  residential: "#1c201f",
+  park: "#18291f",
+  wood: "#17271d",
+  grass: "#1a2a20",
+  farmland: "#1b1e1c",
+  sand: "#26251f",
+  ice: "#222727",
+  wetland: "#18271f",
+  water: "#102a3a",
+  waterway: "#143547",
+  building: "#23272a",
+  buildingLine: "#2b3033",
+  extrusion: ["#282d2f"],
+  extrusionOpacity: 0.85,
+  motorway: "#5d5234",
+  motorwayCase: "#121413",
+  major: "#3a3f3e",
+  majorCase: "#121413",
+  minor: "#2f3433",
+  minorCase: "#141716",
+  service: "#272b2b",
+  rail: "#454a49",
+  boundary: "#5a605d",
+  label: "#a3aaa6",
+  labelMajor: "#dde2df",
+  labelHalo: "#171a19",
+  waterLabel: "#6d9cb8",
+};
+
+const CANDY: Palette = {
+  background: "#ffe4ef",
+  backgroundPattern: "candy-sprinkles",
+  residential: "#ffd9e8",
+  park: "#c6f6d6",
+  wood: "#a5eac0",
+  grass: "#cff7dc",
+  farmland: "#fff1c2",
+  sand: "#ffe9b3",
+  ice: "#ffffff",
+  wetland: "#c7f0e6",
+  water: "#87d9ff",
+  waterway: "#87d9ff",
+  building: "#ffc1da",
+  buildingLine: "#ff9cc6",
+  extrusion: ["#ffb3d1", "#cdb6ff", "#b3ecff", "#fff0a8", "#b6ffd8"],
+  extrusionOpacity: 0.9,
+  motorway: "#ff6fae",
+  motorwayCase: "#c2185b",
+  major: "#ffd1e6",
+  majorCase: "#ff6fae",
+  minor: "#ffffff",
+  minorCase: "#ff9cc6",
+  service: "#fff5fa",
+  rail: "#8a4b2e",
+  boundary: "#d16aa3",
+  label: "#8f1552",
+  labelMajor: "#6d0f3e",
+  labelHalo: "#ffffff",
+  waterLabel: "#0b6f9e",
+};
+
+const LEGO: Palette = {
+  background: "#2e8b39",
+  backgroundPattern: "lego-green",
+  residential: "#349b40",
+  park: "#45a84f",
+  wood: "#237a2e",
+  grass: "#3c9e45",
+  farmland: "#8fb43a",
+  sand: "#f2cd37",
+  ice: "#ffffff",
+  wetland: "#2f8f6a",
+  water: "#0057a8",
+  waterPattern: "lego-blue",
+  waterway: "#0057a8",
+  building: "#c9c9c9",
+  buildingLine: "#9d9d9d",
+  extrusion: ["#c91a09", "#f2cd37", "#0055bf", "#f4f4f4", "#237841", "#fe8a18"],
+  extrusionOpacity: 1,
+  motorway: "#6c6e68",
+  motorwayCase: "#3a3b38",
+  major: "#9ba19d",
+  majorCase: "#5e605b",
+  minor: "#a5aaa6",
+  minorCase: "#6c6e68",
+  service: "#b8bcb9",
+  rail: "#5b3a1e",
+  boundary: "#f2cd37",
+  centerLine: "#ffffff",
+  label: "#1b1b1b",
+  labelMajor: "#000000",
+  labelHalo: "#ffffff",
+  waterLabel: "#ffffff",
+  uppercasePlaces: true,
+};
+
+const ZOMBIE: Palette = {
+  background: "#262a22",
+  backgroundPattern: "zombie-grime",
+  residential: "#2b2f27",
+  park: "#2c3824",
+  wood: "#212d19",
+  grass: "#2a3423",
+  farmland: "#2f3126",
+  sand: "#38352a",
+  ice: "#3a3d38",
+  wetland: "#24332a",
+  water: "#1b3a32",
+  waterway: "#23493f",
+  building: "#1f211c",
+  buildingLine: "#151612",
+  extrusion: ["#25271f", "#2d2f27", "#1d1f18"],
+  extrusionOpacity: 0.95,
+  motorway: "#57544a",
+  motorwayCase: "#13140f",
+  major: "#4a4940",
+  majorCase: "#13140f",
+  minor: "#3b3b34",
+  minorCase: "#17180f",
+  service: "#33332d",
+  rail: "#5b4a3a",
+  boundary: "#7a1020",
+  label: "#8fa07c",
+  labelMajor: "#b7c7a3",
+  labelHalo: "#141610",
+  waterLabel: "#5fa38a",
+  uppercasePlaces: true,
+};
+
+const SPACE: Palette = {
+  background: "#060a1c",
+  backgroundPattern: "space-stars",
+  residential: "#0a1030",
+  park: "#0d1740",
+  wood: "#0b1438",
+  grass: "#0c163c",
+  farmland: "#0a1133",
+  sand: "#141a44",
+  ice: "#1b2258",
+  wetland: "#0c1a40",
+  water: "#1c0f48",
+  waterway: "#2a1866",
+  building: "#111a46",
+  buildingLine: "#2a3b9a",
+  extrusion: ["#17235f", "#1f2f7c", "#283c99"],
+  extrusionOpacity: 0.9,
+  motorway: "#b48cff",
+  motorwayCase: "#060a1c",
+  major: "#3de8ff",
+  majorCase: "#060a1c",
+  minor: "#2a3c8a",
+  minorCase: "#060a1c",
+  service: "#1f2c66",
+  rail: "#3a4a99",
+  boundary: "#5b3fc4",
+  roadGlow: "#3de8ff",
+  label: "#a9b8ff",
+  labelMajor: "#e2e8ff",
+  labelHalo: "#060a1c",
+  waterLabel: "#c19bff",
+  uppercasePlaces: true,
+};
+
+export function paletteFor(theme: MapTheme, dark: boolean): Palette {
+  switch (theme) {
+    case "candy":
+      return CANDY;
+    case "lego":
+      return LEGO;
+    case "zombie":
+      return ZOMBIE;
+    case "space":
+      return SPACE;
+    default:
+      return dark ? STANDARD_DARK : STANDARD_LIGHT;
+  }
+}
+
+export function routeColors(theme: MapTheme, dark: boolean): RouteColors {
+  switch (theme) {
+    case "candy":
+      return { line: "#e8174b", casing: "#ffffff", stripe: "#ffffff", traveled: "#e9b4c6", fastest: "#b98aa3", fastestCase: "#ffffff" };
+    case "lego":
+      return { line: "#f2cd37", casing: "#1b1b1b", traveled: "#7d827e", fastest: "#e4e4e4", fastestCase: "#3a3b38" };
+    case "zombie":
+      return { line: "#c4001f", casing: "#1a0005", glow: "#ff1a3c", traveled: "#4d3d3d", fastest: "#5d6152", fastestCase: "#13140f" };
+    case "space":
+      return { line: "#ff4fd8", casing: "#2a0b33", glow: "#ff4fd8", traveled: "#3b3f6e", fastest: "#4a5aa8", fastestCase: "#060a1c" };
+    default:
+      return dark
+        ? { line: "#2fbf86", casing: "#0b3a2b", traveled: "#4d5553", fastest: "#59625f", fastestCase: "#1d2221" }
+        : { line: "#139168", casing: "#0b5c44", traveled: "#a8b0ab", fastest: "#a9b2b8", fastestCase: "#7d8890" };
+  }
+}
+
+/* ------------------------------------------------------------------ helpers */
+
+const z = (stops: [number, number][]): ExpressionSpecification =>
+  ["interpolate", ["exponential", 1.5], ["zoom"], ...stops.flat()] as unknown as ExpressionSpecification;
+
+const NAME: ExpressionSpecification = ["coalesce", ["get", "name:latin"], ["get", "name"]];
+
+function roadLayers(p: Palette, prefix: string, classes: string[], widths: [number, number][], fill: string, casing: string, minzoom = 0): LayerSpecification[] {
+  const filter = ["all", ["in", ["get", "class"], ["literal", classes]], ["!=", ["get", "brunnel"], "tunnel"]] as unknown as FilterSpecification;
+  const caseWidths = widths.map(([zz, w]) => [zz, w * 1.6 + 1] as [number, number]);
+  const layers: LayerSpecification[] = [
+    {
+      id: `${prefix}-case`,
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom,
+      filter,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": casing, "line-width": z(caseWidths) },
+    },
+    {
+      id: `${prefix}-fill`,
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom,
+      filter,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": fill, "line-width": z(widths) },
+    },
+  ];
+  if (p.roadGlow && fill === p.major) {
+    layers.unshift({
+      id: `${prefix}-glow`,
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom,
+      filter,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": p.roadGlow, "line-width": z(widths.map(([zz, w]) => [zz, w * 5] as [number, number])), "line-blur": z(widths.map(([zz, w]) => [zz, w * 3] as [number, number])), "line-opacity": 0.35 },
+    });
+  }
+  if (p.centerLine) {
+    layers.push({
+      id: `${prefix}-center`,
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom: Math.max(minzoom, 14),
+      filter,
+      layout: { "line-cap": "butt", "line-join": "round" },
+      paint: { "line-color": p.centerLine, "line-width": z([[14, 0.8], [18, 2.5]]), "line-dasharray": [3, 3] },
+    });
+  }
+  return layers;
+}
+
+/* ------------------------------------------------------------------- stijl */
+
+export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
+  const p = paletteFor(theme, dark);
+  const extrusionColor: ExpressionSpecification =
+    p.extrusion.length > 1
+      ? ([
+          "match",
+          ["%", ["round", ["coalesce", ["get", "render_height"], 8]], p.extrusion.length],
+          ...p.extrusion.slice(0, -1).flatMap((c, i) => [i, c]),
+          p.extrusion[p.extrusion.length - 1],
+        ] as unknown as ExpressionSpecification)
+      : (p.extrusion[0] as unknown as ExpressionSpecification);
+
+  const fillLandcover = (cls: string, color: string, minzoom = 0): LayerSpecification => ({
+    id: `landcover-${cls}`,
+    type: "fill",
+    source: "openmaptiles",
+    "source-layer": "landcover",
+    minzoom,
+    filter: ["==", ["get", "class"], cls] as unknown as FilterSpecification,
+    paint: { "fill-color": color, "fill-antialias": false },
+  });
+
+  const placeText = (classes: string[], sizes: [number, number][], bold: boolean, minzoom: number, maxzoom = 24): LayerSpecification => ({
+    id: `place-${classes[0]}`,
+    type: "symbol",
+    source: "openmaptiles",
+    "source-layer": "place",
+    minzoom,
+    maxzoom,
+    filter: ["in", ["get", "class"], ["literal", classes]] as unknown as FilterSpecification,
+    layout: {
+      "text-field": NAME,
+      "text-font": [bold ? "Noto Sans Bold" : "Noto Sans Regular"],
+      "text-size": z(sizes),
+      "text-transform": p.uppercasePlaces && bold ? "uppercase" : "none",
+      "text-letter-spacing": p.uppercasePlaces && bold ? 0.08 : 0.02,
+      "text-max-width": 8,
+    },
+    paint: {
+      "text-color": bold ? p.labelMajor : p.label,
+      "text-halo-color": p.labelHalo,
+      "text-halo-width": 1.6,
+      "text-halo-blur": 0.5,
+    },
+  });
+
+  const layers: LayerSpecification[] = [
+    p.backgroundPattern
+      ? { id: "background", type: "background", paint: { "background-pattern": p.backgroundPattern } }
+      : { id: "background", type: "background", paint: { "background-color": p.background } },
+    fillLandcover("farmland", p.farmland),
+    fillLandcover("grass", p.grass),
+    fillLandcover("wood", p.wood),
+    fillLandcover("wetland", p.wetland),
+    fillLandcover("sand", p.sand),
+    fillLandcover("ice", p.ice),
+    {
+      id: "landuse-residential",
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "landuse",
+      filter: ["in", ["get", "class"], ["literal", ["residential", "suburb", "neighbourhood"]]] as unknown as FilterSpecification,
+      // Met een patroon (noppen, hagelslag, sterren) laten we de ondergrond doorschemeren.
+      paint: { "fill-color": p.residential, "fill-opacity": p.backgroundPattern ? 0.3 : 0.8 },
+    },
+    {
+      id: "park",
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "park",
+      paint: { "fill-color": p.park, "fill-opacity": 0.9 },
+    },
+    {
+      id: "water",
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "water",
+      filter: ["!=", ["get", "brunnel"], "tunnel"] as unknown as FilterSpecification,
+      paint: p.waterPattern ? { "fill-pattern": p.waterPattern } : { "fill-color": p.water },
+    },
+    {
+      id: "waterway",
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "waterway",
+      filter: ["!=", ["get", "brunnel"], "tunnel"] as unknown as FilterSpecification,
+      layout: { "line-cap": "round" },
+      paint: { "line-color": p.waterway, "line-width": z([[8, 0.5], [14, 2], [18, 6]]) },
+    },
+    {
+      id: "building",
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "building",
+      minzoom: 13.5,
+      paint: { "fill-color": p.building, "fill-outline-color": p.buildingLine },
+    },
+    {
+      // 3D-gebouwen; MapView zet ze aan in de navigatiestand (en altijd in Legoland).
+      id: "dsr-buildings",
+      type: "fill-extrusion",
+      source: "openmaptiles",
+      "source-layer": "building",
+      minzoom: theme === "lego" ? 13.5 : 14.5,
+      layout: { visibility: "none" },
+      paint: {
+        "fill-extrusion-color": extrusionColor,
+        "fill-extrusion-height": ["coalesce", ["get", "render_height"], 8] as unknown as ExpressionSpecification,
+        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification,
+        "fill-extrusion-opacity": p.extrusionOpacity,
+      },
+    },
+    {
+      id: "boundary",
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "boundary",
+      filter: ["all", ["<=", ["get", "admin_level"], 4], ["!=", ["get", "maritime"], 1]] as unknown as FilterSpecification,
+      paint: { "line-color": p.boundary, "line-width": z([[3, 0.6], [10, 1.4]]), "line-dasharray": [3, 2], "line-opacity": 0.7 },
+    },
+    {
+      id: "rail",
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom: 10,
+      filter: ["==", ["get", "class"], "rail"] as unknown as FilterSpecification,
+      paint: { "line-color": p.rail, "line-width": z([[10, 0.6], [16, 1.6]]), "line-dasharray": [4, 3] },
+    },
+    ...roadLayers(p, "road-service", ["service", "track"], [[13, 0.5], [16, 3], [20, 10]], p.service, p.minorCase, 13),
+    ...roadLayers(p, "road-minor", ["minor"], [[11, 0.4], [14, 2.2], [16, 5], [20, 18]], p.minor, p.minorCase, 11),
+    ...roadLayers(p, "road-secondary", ["secondary", "tertiary"], [[8, 0.6], [12, 2], [16, 7], [20, 22]], p.major, p.majorCase, 8),
+    ...roadLayers(p, "road-primary", ["primary", "trunk"], [[6, 0.6], [10, 1.8], [14, 5], [16, 9], [20, 26]], p.major, p.majorCase, 6),
+    ...roadLayers(p, "road-motorway", ["motorway"], [[5, 0.8], [10, 2.4], [14, 6], [16, 10], [20, 28]], p.motorway, p.motorwayCase, 5),
+    {
+      id: "water-name",
+      type: "symbol",
+      source: "openmaptiles",
+      "source-layer": "water_name",
+      minzoom: 9,
+      layout: {
+        "text-field": NAME,
+        "text-font": ["Noto Sans Italic"],
+        "text-size": z([[9, 11], [16, 14]]),
+        "symbol-placement": "point",
+        "text-max-width": 7,
+      },
+      paint: { "text-color": p.waterLabel, "text-halo-color": p.labelHalo, "text-halo-width": 1.2 },
+    },
+    {
+      id: "road-name",
+      type: "symbol",
+      source: "openmaptiles",
+      "source-layer": "transportation_name",
+      minzoom: 13,
+      layout: {
+        "text-field": NAME,
+        "text-font": ["Noto Sans Regular"],
+        "text-size": z([[13, 10], [17, 13]]),
+        "symbol-placement": "line",
+        "text-rotation-alignment": "map",
+        "text-pitch-alignment": "viewport",
+      },
+      paint: { "text-color": p.label, "text-halo-color": p.labelHalo, "text-halo-width": 1.4 },
+    },
+    placeText(["neighbourhood", "suburb", "hamlet"], [[12, 10], [16, 13]], false, 12),
+    placeText(["village"], [[10, 11], [15, 15]], false, 10),
+    placeText(["town"], [[8, 12], [14, 17]], true, 8),
+    placeText(["city"], [[4, 12], [12, 20]], true, 4),
+  ];
+
+  return {
+    version: 8,
+    name: `dsr-${theme}-${dark ? "dark" : "light"}`,
+    glyphs: OFM_GLYPHS,
+    sources: {
+      openmaptiles: { type: "vector", url: OFM_SOURCE, attribution: "© OpenFreeMap © OpenMapTiles © OpenStreetMap" },
+    },
+    layers,
+  };
+}
