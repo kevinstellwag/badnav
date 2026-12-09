@@ -64,6 +64,8 @@ export interface Messages {
     at: (dist: string) => string;
     website: string;
     hours: string;
+    why: string;
+    wikipedia: string;
     another: string;
     share: string;
     shareText: (from: string, to: string, story: string, time: string, link: string) => string;
@@ -144,6 +146,8 @@ export interface Messages {
     faster: (time: string) => string;
     onNormal: string;
     onVia: string;
+    /** "na 23 km · 4 km lang" */
+    where: (at: string, length: string | null) => string;
     clearVia: string;
     source: string;
     /** Gesproken waarschuwing. */
@@ -271,6 +275,8 @@ const nl: Messages = {
     at: (d) => `na ${d}`,
     website: "Website",
     hours: "Openingstijden",
+    why: "Waarom deze stop?",
+    wikipedia: "Wikipedia",
     another: "Andere route",
     share: "Route delen",
     shareText: (from, to, story, time, link) => `Mooie route van ${from} naar ${to} (${time}). ${story} Bekijk de route: ${link}`,
@@ -392,6 +398,7 @@ const nl: Messages = {
     faster: (time) => `Vandaag ${time} sneller dan de snelste route: daar staat file.`,
     onNormal: "Op de snelste route",
     onVia: "Op deze route",
+    where: (at, len) => (len ? `na ${at} · ${len} lang` : `na ${at}`),
     clearVia: "Deze route is filevrij.",
     source: "Verkeersinfo: NDW",
     ahead: (k, road, dist, min) => {
@@ -511,6 +518,8 @@ const en: Messages = {
     at: (d) => `after ${d}`,
     website: "Website",
     hours: "Opening hours",
+    why: "Why this stop?",
+    wikipedia: "Wikipedia",
     another: "Another route",
     share: "Share route",
     shareText: (from, to, story, time, link) => `A beautiful route from ${from} to ${to} (${time}). ${story} See the route: ${link}`,
@@ -632,6 +641,7 @@ const en: Messages = {
     faster: (time) => `${time} faster than the fastest route today: it's jammed.`,
     onNormal: "On the fastest route",
     onVia: "On this route",
+    where: (at, len) => (len ? `after ${at} · ${len} long` : `after ${at}`),
     clearVia: "This route is clear.",
     source: "Traffic info: NDW",
     ahead: (k, road, dist, min) => {
@@ -703,7 +713,7 @@ export function formatDistance(m: number, locale: Locale, units: Units): string 
     if (mi < 0.1) return `${num(locale, Math.max(50, Math.round(m / M_PER_FT / 50) * 50), 0)} ft`;
     return `${num(locale, mi, mi < 100 ? 1 : 0)} mi`;
   }
-  if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
+  if (m < 995) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
   const km = m / 1000;
   return `${num(locale, km, km < 100 ? 1 : 0)} km`;
 }

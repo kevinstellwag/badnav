@@ -58,6 +58,10 @@ export interface Stop {
   score?: number;
   /** Door de gebruiker gekozen. */
   custom?: boolean;
+  /** Waarom deze stop? Eén zin. */
+  why?: string;
+  /** Feitjes als labels: "Terras", "Aan het water", "Bekende plek", "Op de route". */
+  facts?: string[];
   /** Extra details uit OpenStreetMap. */
   details?: StopDetails;
 }
@@ -133,7 +137,7 @@ export interface Poi {
   coord: LngLat;
   ferryEnd?: LngLat;
   /** Geen OSM-naam? Dan vult de client een vertaalde naam in. */
-  fallback?: "view" | "peak" | "ferry" | "scenic" | "narrow";
+  fallback?: "view" | "peak" | "ferry" | "scenic" | "narrow" | "nature";
   /** Extra hint vanuit OSM, bijv. "peak", "castle", "river". */
   sub?: string;
   details?: StopDetails;

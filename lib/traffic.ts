@@ -1,4 +1,4 @@
-import { angleDiff, bearing, bounds, cumulative, nearestOnLine } from "./geo";
+import { angleDiff, atDistance, bearing, bounds, cumulative, nearestOnLine } from "./geo";
 import type { LngLat, RouteResult, TrafficEvent, TrafficHit, TrafficInfo } from "./types";
 
 /**
@@ -54,33 +54,71 @@ export function hitsOnRoute(events: TrafficEvent[], route: RouteResult): Traffic
     if (!near(e.point) && !e.line?.some(near)) continue;
 
     if (e.line && e.line.length >= 2) {
-      // Tot 12 punten langs het traject controleren.
-      const step = Math.max(1, Math.floor(e.line.length / 12));
-      const samples = e.line.filter((_, i) => i % step === 0 || i === e.line!.length - 1);
-      const matched = samples
-        .map((p) => nearestOnLine(line, acc, p))
-        .filter((n) => n.distance < 45);
-      if (matched.length < Math.max(2, samples.length * 0.5)) continue;
-      // Richting: traject van de melding tegenover de route op die plek.
-      const evBearing = bearing(e.line[0], e.line[e.line.length - 1]);
-      const a0 = Math.min(...matched.map((m) => m.along));
-      const a1 = Math.max(...matched.map((m) => m.along));
-      if (a1 - a0 > 30) {
-        const rFrom = line[matched.find((m) => m.along === a0)!.index];
-        const rTo = line[Math.min(line.length - 1, matched.find((m) => m.along === a1)!.index + 1)];
-        if (Math.abs(angleDiff(evBearing, bearing(rFrom, rTo))) > 70) continue;
+      // Het traject van de melding in stapjes van ~100 m, elk stapje met zijn eigen richting.
+      const samples = densify(e.line, 100, 80);
+      let matched = 0;
+      let sameDir = 0;
+      let a0 = Infinity;
+      let a1 = -Infinity;
+      for (const sm of samples) {
+        const n = nearestOnLine(line, acc, sm.p);
+        if (n.distance > 40) continue;
+        matched++;
+        const rb = bearing(line[n.index], line[Math.min(line.length - 1, n.index + 1)]);
+        if (Math.abs(angleDiff(sm.heading, rb)) < 60) {
+          sameDir++;
+          a0 = Math.min(a0, n.along);
+          a1 = Math.max(a1, n.along);
+        }
       }
-      const length = Math.max(a1 - a0, Math.min(e.length ?? 0, total - a0));
-      hits.push({ id: e.id, kind: e.kind, road: e.road, along: a0, length, delay: delayFor(e, length, avgSpeed), point: e.line[0] });
+      // Grotendeels op de route, en in dezelfde rijrichting (niet de file aan de overkant).
+      if (matched < Math.max(2, samples.length * 0.5) || sameDir < matched * 0.6) continue;
+      const length = Math.max(a1 - a0, 50);
+      hits.push({ id: e.id, kind: e.kind, road: e.road, along: a0, length, delay: delayFor(e, length, avgSpeed), point: atDistance(line, acc, a0).point });
     } else {
       // Losse melding (ongeval, afsluiting): moet echt op de weg liggen.
       const n = nearestOnLine(line, acc, e.point);
       if (n.distance > 30) continue;
-      const length = e.length ?? 0;
-      hits.push({ id: e.id, kind: e.kind, road: e.road, along: n.along, length, delay: delayFor(e, length, avgSpeed), point: e.point });
+      const length = Math.min(e.length ?? 0, total - n.along);
+      hits.push({ id: e.id, kind: e.kind, road: e.road, along: n.along, length, delay: delayFor(e, length, avgSpeed), point: atDistance(line, acc, n.along).point });
     }
   }
   return hits.sort((a, b) => a.along - b.along);
+}
+
+/** Punten om de `step` meter langs een lijn, met de rijrichting op dat punt. */
+function densify(line: LngLat[], step: number, max: number): { p: LngLat; heading: number }[] {
+  const acc = cumulative(line);
+  const total = acc[acc.length - 1] || 0;
+  const s = Math.max(step, total / max);
+  const out: { p: LngLat; heading: number }[] = [];
+  for (let d = 0; d <= total; d += s) {
+    const at = atDistance(line, acc, d);
+    out.push({ p: at.point, heading: at.heading });
+  }
+  return out.length ? out : [{ p: line[0], heading: bearing(line[0], line[1]) }];
+}
+
+/**
+ * Het precieze stuk route waar een melding op ligt, om op de routelijn te kleuren.
+ * Korte meldingen krijgen minstens ~150 m, zodat je ze op de kaart ziet.
+ */
+export function hitSegments(route: RouteResult, hits: TrafficHit[]): { id: string; kind: TrafficHit["kind"]; coords: LngLat[] }[] {
+  const line = route.geometry.coordinates;
+  if (line.length < 2) return [];
+  const acc = cumulative(line);
+  const total = acc[acc.length - 1] || 0;
+  return hits
+    .filter((h) => h.kind !== "roadworks" || h.length > 0)
+    .map((h) => {
+      const from = Math.max(0, Math.min(total, h.along - (h.length < 150 ? 75 : 0)));
+      const to = Math.min(total, h.along + Math.max(h.length, 150) - (h.length < 150 ? 75 : 0));
+      const coords: LngLat[] = [atDistance(line, acc, from).point];
+      for (let i = 0; i < line.length; i++) if (acc[i] > from && acc[i] < to) coords.push(line[i]);
+      coords.push(atDistance(line, acc, to).point);
+      return { id: h.id, kind: h.kind, coords };
+    })
+    .filter((x) => x.coords.length >= 2);
 }
 
 /** Vertraging: wat de bron zegt, anders een schatting uit de lengte van de file. */

@@ -89,6 +89,10 @@ function phrase(s: StoryStop, locale: Locale): string | null {
     case "sight":
       if (s.sub === "windmill" && !/molen|mill/i.test(n)) return nl ? `molen ${n}` : `the ${n} windmill`;
       return n;
+    case "nature":
+      if (s.sub === "beach") return s.unnamed ? (nl ? "een strandje" : "a small beach") : n;
+      if (s.sub === "visitor_centre") return s.unnamed ? (nl ? "een bezoekerscentrum" : "a visitor centre") : n;
+      return s.unnamed ? (nl ? "een picknickplek in het groen" : "a picnic spot in the green") : nl ? `picknickplek ${n}` : `the ${n} picnic spot`;
     default:
       return null;
   }

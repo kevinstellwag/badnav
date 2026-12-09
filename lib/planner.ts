@@ -1,6 +1,6 @@
 import { clamp, cumulative, haversine, nearestOnLine, thin } from "./geo";
 import { MESSAGES } from "./i18n";
-import { describe, fallbackName } from "./describe";
+import { describe, explain, fallbackName } from "./describe";
 import { makeScorer, routeScenery, type Scenery, type Scorer } from "./interest";
 import { buildStory } from "./story";
 import { fetchTraffic, hitsOnRoute, totalDelay, trafficInfo, type TrafficFeed } from "./traffic";
@@ -54,7 +54,7 @@ const CATEGORY_KINDS: Record<Category, PoiKind[]> = {
   coffee: ["cafe"],
   food: ["restaurant"],
   ferry: ["ferry"],
-  nature: [],
+  nature: ["nature"],
   sights: ["sight"],
 };
 
@@ -135,6 +135,7 @@ async function fetchPois(
   line: LngLat[],
   radius: number,
   kinds: PoiKind[],
+  lang: Locale,
   signal?: AbortSignal,
 ): Promise<{ pois: Poi[]; degraded: boolean; context: RouteContext | null }> {
   if (!kinds.length) kinds = ["scenic"];
@@ -142,7 +143,7 @@ async function fetchPois(
     const res = await fetch("/api/pois", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ line: thin(line, 30), radius: Math.round(radius / 250) * 250, kinds, context: true }),
+      body: JSON.stringify({ line: thin(line, 30), radius: Math.round(radius / 250) * 250, kinds, context: true, lang }),
       signal,
     });
     if (!res.ok) return { pois: [], degraded: true, context: null };
@@ -259,7 +260,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   const radius = clamp(fastest.distance * cfg.radiusFactor, 1500, style === "adventure" ? 12000 : 9000);
 
   onStage?.("places");
-  const [{ pois, degraded, context }, feed] = await Promise.all([fetchPois(line, radius, kinds, signal), trafficP]);
+  const [{ pois, degraded, context }, feed] = await Promise.all([fetchPois(line, radius, kinds, locale, signal), trafficP]);
   const scorer: Scorer = makeScorer(context, region.weights);
   const natureBoost = categories.includes("nature") ? 1.5 : 1;
 
@@ -300,6 +301,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
         near,
         nearKind,
         reason: describe(p, { water: nearWater, nature: nearNature, near, nearKind, offRoute: n.distance }, locale),
+        ...explain(p, { water: nearWater, nature: nearNature, near, nearKind, offRoute: n.distance, t }, locale),
         score: Math.round(score * 10) / 10,
         details: p.details,
       },
@@ -309,22 +311,36 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
       score,
     });
   }
-  const usable = (c: Candidate, maxExtra: number) => c.t > 0.03 && c.t < 0.97 && c.extra < maxExtra && c.off > 15;
+  const usable = (c: Candidate, maxExtra: number) => c.t > 0.03 && c.t < 0.97 && c.extra < maxExtra;
 
   // 4. Highlights kiezen (niet bij "Mooie route"): de mooiste, verspreid en gevarieerd.
   const highlights: Candidate[] = [];
+  // Hoeveel stops: naar verhouding van de rit, maar met gekozen categorieën altijd minstens één
+  // (bij Avontuurlijk op langere ritten twee). Eigen stops tellen half mee.
+  const minStops = style === "adventure" && fastest.distance > 25000 ? 2 : 1;
   const wantStops =
     style === "scenic" || !stopKinds.length
       ? 0
-      : Math.max(fastest.distance < 15000 ? 1 : 0, Math.min(cfg.maxStops, Math.round(fastest.distance / 1000 / cfg.kmPerStop)) - via.length);
-  const stopPool = all.filter((c) => stopKinds.includes(c.poi.kind) && usable(c, budget * (c.poi.kind === "ferry" ? 1.2 : 0.9)));
+      : Math.max(
+          minStops,
+          // Liefst één per gekozen soort (uitzicht + koffie = twee stops), anders naar afstand.
+          Math.min(cfg.maxStops, Math.max(Math.round(fastest.distance / 1000 / cfg.kmPerStop), stopKinds.length)) - Math.floor(via.length / 2),
+        );
+  // Eerst binnen het budget; is daar niets, dan iets ruimer (liever een stop iets verder weg dan geen).
+  let stopPool = all.filter((c) => stopKinds.includes(c.poi.kind) && usable(c, budget * (c.poi.kind === "ferry" ? 1.3 : 1)));
+  if (wantStops && !stopPool.some((c) => c.score >= 2)) {
+    stopPool = all.filter((c) => stopKinds.includes(c.poi.kind) && usable(c, budget * 1.8));
+  }
   const value = (c: Candidate, chosen: Candidate[]) => {
     const same = chosen.filter((x) => x.poi.kind === c.poi.kind).length;
+    // Elke gekozen categorie eerst één keer, daarna pas dubbel.
+    const newCategory = same === 0 ? 1.5 : 0;
     // Koffie halverwege, eten iets later: dan past het in de rit.
     const timing =
       c.poi.kind === "cafe" ? -Math.abs(c.t - 0.45) * 3 : c.poi.kind === "restaurant" ? -Math.abs(c.t - 0.6) * 3 : 0;
     return (
       c.score +
+      newCategory +
       timing -
       same * 2 -
       (c.extra / Math.max(budget, 1)) * 4 -
@@ -335,17 +351,22 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   // Stops niet op een kluitje: afstand naar verhouding van de rit (max. 1,5 km).
   const minGap = Math.min(1500, fastest.distance * 0.1);
   const spaced = (c: Candidate, chosen: { t: number; stop: Stop }[]) =>
-    chosen.every((o) => Math.abs(o.t - c.t) > 0.08 && haversine(o.stop.coord, c.stop.coord) > minGap);
+    chosen.every((o) =>
+      o.stop.custom
+        ? haversine(o.stop.coord, c.stop.coord) > minGap * 0.5 // koffie vlak na je eigen stop mag
+        : Math.abs(o.t - c.t) > 0.08 && haversine(o.stop.coord, c.stop.coord) > minGap,
+    );
   for (let guard = 0; guard < 12 && highlights.length < wantStops; guard++) {
     const pool = stopPool
       .filter((c) => !highlights.includes(c))
       .filter((c) => (highlights.filter((x) => x.poi.kind === c.poi.kind).length < (MAX_PER_KIND[c.poi.kind] ?? 2)))
       .filter((c) => spaced(c, [...highlights, ...userStops]))
-      .filter((c) => highlights.reduce((n, x) => n + x.extra, 0) * 0.7 + c.extra * 0.7 <= budget)
-      .filter((c) => c.score >= 3.5)
+      .filter((c) => highlights.length === 0 || highlights.reduce((n, x) => n + x.extra, 0) * 0.7 + c.extra * 0.7 <= budget)
       .sort((a, b) => value(b, highlights) - value(a, highlights));
-    if (!pool.length) break;
-    highlights.push(pool[0]);
+    // Liefst iets moois (score ≥ 3); de eerste stop mag eenvoudiger, desnoods een keten.
+    const pick = pool.find((c) => c.score >= 3) ?? (highlights.length === 0 ? (pool.find((c) => c.score >= 1.5) ?? pool[0]) : undefined);
+    if (!pick) break;
+    highlights.push(pick);
   }
 
   // 5. Stuurpunten: mooie wegen waar de route overheen kan.
@@ -437,11 +458,28 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     variants = results.filter((v): v is Variant => v != null);
     const fits = variants.some((v) => v.ratio <= maxRatio * 1.05);
     if (fits || !hl.length) break;
+    if (hl.length === 1) {
+      // Nooit alle stops wegstrepen: ruil de laatste hooguit in voor de dichtstbijzijnde passende plek.
+      const nearest = stopPool.filter((c) => c !== hl[0] && c.score >= 1.5 && c.extra < hl[0].extra * 0.7).sort((a, b) => a.extra - b.extra)[0];
+      if (!nearest) break;
+      hl = [nearest];
+      continue;
+    }
     const weakest = [...hl].sort((a, b) => a.score / Math.max(a.extra, 500) - b.score / Math.max(b.extra, 500))[0];
     hl = hl.filter((c) => c !== weakest);
   }
 
-  // Altijd een terugvaloptie: de snelste route (met je eigen stops en de highlights als die passen).
+  // Lukt geen enkele variant (bijv. een plek zonder bereikbare weg)? Dan de stops één voor één proberen.
+  if (!variants.length && hl.length) {
+    for (const c of [...hl].sort((a, b) => b.score - a.score)) {
+      const v = await evaluate([c], [], false).catch(() => null);
+      if (v) {
+        variants.push(v);
+        break;
+      }
+    }
+  }
+  // Altijd een terugvaloptie: de snelste route (met je eigen stops).
   if (!variants.length) {
     const fallback = await evaluate(hl, [], false).catch(() => null);
     if (fallback) variants.push(fallback);

@@ -15,6 +15,8 @@ export interface PlaceContext {
   nearKind?: "water" | "nature";
   /** Afstand tot de route (m). */
   offRoute: number;
+  /** Positie langs de route (0..1), voor "halverwege". */
+  t?: number;
 }
 
 const SIGHT_LABEL: Record<Locale, Record<string, string>> = {
@@ -95,6 +97,14 @@ export function fallbackName(poi: Poi, locale: Locale, near?: string, nearKind: 
       return nl ? "Mooie binnenweg" : "Scenic road";
     case "narrow":
       return nl ? "Smalle binnenweg" : "Narrow back road";
+    case "nature":
+      return poi.sub === "beach"
+        ? nl ? "Strandje" : "Beach"
+        : poi.sub === "visitor_centre"
+          ? nl ? "Bezoekerscentrum" : "Visitor centre"
+          : near
+            ? nl ? `Picknickplek bij ${article(near, locale, nearKind)}` : `Picnic spot by ${article(near, locale, nearKind)}`
+            : nl ? "Picknickplek" : "Picnic spot";
     default:
       return near ? (nl ? `Uitzichtpunt bij ${article(near, locale, nearKind)}` : `${near} viewpoint`) : nl ? "Uitzichtpunt" : "Viewpoint";
   }
@@ -184,3 +194,104 @@ export function article(name: string, locale: Locale, kind: "water" | "nature" =
 
 /** Korte label per soort (voor chips en kaartlabels). */
 export const KIND_ORDER: StopKind[] = ["custom", "ferry", "view", "sight", "cafe", "restaurant", "water", "nature", "scenic", "narrow"];
+
+/* ------------------------------------------------------------ Waarom deze stop? */
+
+const DAYS: Record<Locale, Record<string, string>> = {
+  nl: { Mo: "ma", Tu: "di", We: "wo", Th: "do", Fr: "vr", Sa: "za", Su: "zo", PH: "feestdagen", off: "gesloten" },
+  en: { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "holidays", off: "closed" },
+};
+
+/** OSM-openingstijden leesbaar maken ("Mo-Su 10:00-18:00" → "ma–zo 10:00–18:00"). */
+export function formatHours(raw: string, locale: Locale): string {
+  if (raw.trim() === "24/7") return locale === "nl" ? "Altijd open" : "Open 24/7";
+  return raw
+    .replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off)\b/g, (m) => DAYS[locale][m] ?? m)
+    .replace(/(\d)-(\d)/g, "$1–$2")
+    .replace(/([a-z]{2,3})-([a-z]{2,3})/gi, "$1–$2")
+    .replace(/;\s*/g, " · ");
+}
+
+function distText(m: number, locale: Locale) {
+  if (m < 1000) return `${Math.max(50, Math.round(m / 50) * 50)} m`;
+  return `${(m / 1000).toFixed(1).replace(".", locale === "nl" ? "," : ".")} km`;
+}
+
+/**
+ * Waarom deze stop? Een korte uitleg in gewone taal, plus feitjes als labels.
+ * Alleen wat we echt weten uit OpenStreetMap, Wikipedia en de omgeving.
+ */
+export function explain(poi: Poi, ctx: PlaceContext, locale: Locale): { why: string; facts: string[] } {
+  const nl = locale === "nl";
+  const d = poi.details;
+  const facts: string[] = [];
+  const where =
+    ctx.offRoute < 150
+      ? nl ? "direct aan de route" : "right on the route"
+      : ctx.offRoute < 600
+        ? nl ? `vlak bij de route (${distText(ctx.offRoute, locale)})` : `close to the route (${distText(ctx.offRoute, locale)})`
+        : nl ? `${distText(ctx.offRoute, locale)} van de snelste weg` : `${distText(ctx.offRoute, locale)} off the direct road`;
+  const midway = ctx.t != null && ctx.t > 0.3 && ctx.t < 0.7;
+  const setting = ctx.water ? (nl ? "aan het water" : "by the water") : ctx.nature ? (nl ? "in het groen" : "surrounded by greenery") : "";
+  const nearTxt = ctx.near ? article(ctx.near, locale, ctx.nearKind) : "";
+  let why: string;
+
+  switch (poi.kind) {
+    case "view":
+      why =
+        poi.sub === "peak"
+          ? nl ? `Een heuveltop met uitzicht over de omgeving, ${where}.` : `A hilltop with views over the surroundings, ${where}.`
+          : nearTxt
+            ? nl ? `Uitzicht over ${nearTxt}, ${where}.` : `Views over ${nearTxt}, ${where}.`
+            : nl ? `Een uitzichtpunt ${setting ? `${setting}, ` : ""}${where}.` : `A viewpoint ${setting ? `${setting}, ` : ""}${where}.`;
+      break;
+    case "cafe": {
+      const what = poi.sub === "ice_cream" ? (nl ? "IJssalon" : "Ice cream parlour") : nl ? "Café" : "Café";
+      const extra = d?.terrace && ctx.water ? (nl ? " met terras aan het water" : " with a terrace by the water") : d?.terrace ? (nl ? " met terras" : " with a terrace") : setting ? ` ${setting}` : "";
+      why = midway
+        ? nl ? `${what}${extra}, mooi halverwege de rit om even te pauzeren.` : `${what}${extra}, nicely placed halfway for a break.`
+        : nl ? `${what}${extra}, gunstig gelegen: ${where}.` : `${what}${extra}, conveniently placed ${where}.`;
+      break;
+    }
+    case "restaurant": {
+      const c = d?.cuisine ? describe({ ...poi, details: { cuisine: d.cuisine } }, { water: false, nature: false, offRoute: 0 }, locale).split(" · ")[1] : "";
+      const extra = d?.terrace && ctx.water ? (nl ? " met terras aan het water" : " with a terrace by the water") : d?.terrace ? (nl ? " met terras" : " with a terrace") : setting ? ` ${setting}` : "";
+      why = nl
+        ? `Restaurant${c ? ` (${c})` : ""}${extra}, ${midway ? "goed te combineren met een pauze halverwege" : where}.`
+        : `${c ? `${c} restaurant` : "Restaurant"}${extra}, ${midway ? "a good spot for a break halfway" : where}.`;
+      break;
+    }
+    case "ferry":
+      why = nearTxt
+        ? nl ? `Een korte overtocht over ${nearTxt}: een mooi rustmoment onderweg.` : `A short crossing of ${nearTxt}: a relaxed moment along the way.`
+        : nl ? "Een korte overtocht met de pont: een mooi rustmoment onderweg." : "A short ferry crossing: a relaxed moment along the way.";
+      break;
+    case "sight": {
+      const label = SIGHT_LABEL[locale][poi.sub ?? "attraction"] ?? SIGHT_LABEL[locale].attraction;
+      why = d?.notable
+        ? nl ? `${label} met een eigen Wikipedia-pagina, ${where}.` : `${label} with its own Wikipedia page, ${where}.`
+        : nl ? `${label} ${setting ? `${setting}, ` : ""}${where}.` : `${label} ${setting ? `${setting}, ` : ""}${where}.`;
+      break;
+    }
+    case "nature":
+      why =
+        poi.sub === "beach"
+          ? nl ? `Een strandje om even de benen te strekken, ${where}.` : `A small beach to stretch your legs, ${where}.`
+          : poi.sub === "visitor_centre"
+            ? nl ? `Bezoekerscentrum met informatie over de omgeving, ${where}.` : `Visitor centre with information about the area, ${where}.`
+            : nl ? `Een plek in het groen om even te pauzeren, ${where}.` : `A green spot for a short break, ${where}.`;
+      break;
+    default:
+      why = "";
+  }
+
+  // Feitjes als labels.
+  if (d?.notable) facts.push(nl ? "Bekende plek" : "Well known");
+  if (d?.terrace) facts.push(nl ? "Terras" : "Terrace");
+  if (ctx.water) facts.push(nl ? "Aan het water" : "By the water");
+  else if (ctx.nature) facts.push(nl ? "In het groen" : "In the green");
+  if (ctx.offRoute < 150) facts.push(nl ? "Op de route" : "On the route");
+  else facts.push(nl ? `${distText(ctx.offRoute, locale)} van de route` : `${distText(ctx.offRoute, locale)} off route`);
+  if (poi.chain) facts.push(nl ? "Keten" : "Chain");
+  return { why: why.charAt(0).toUpperCase() + why.slice(1), facts };
+}
