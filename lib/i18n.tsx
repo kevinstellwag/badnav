@@ -155,6 +155,8 @@ export interface Messages {
     direct: string;
     arrival: string;
     sim: string;
+    simSpeed: string;
+    simReal: string;
     then: string;
     limit: string;
     gpsWaiting: string;
@@ -458,6 +460,8 @@ const nl: Messages = {
     direct: "Direct naar bestemming",
     arrival: "aankomst",
     sim: "Simulatie",
+    simSpeed: "Snelheid van de simulatie",
+    simReal: "1× = echt tempo",
     then: "Daarna",
     limit: "Maximumsnelheid",
     gpsWaiting: "Wachten op GPS…",
@@ -751,6 +755,8 @@ const en: Messages = {
     direct: "Go straight to destination",
     arrival: "arrival",
     sim: "Simulation",
+    simSpeed: "Simulation speed",
+    simReal: "1× = real time",
     then: "Then",
     limit: "Speed limit",
     gpsWaiting: "Waiting for GPS…",

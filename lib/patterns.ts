@@ -191,6 +191,15 @@ function treeIcon(): Def {
  * met ramen. Allemaal met zacht "ruis" (vlekjes), zodat vlakken niet plastic ogen.
  */
 
+/** Nacht: alles donkerder en blauwer (vermenigvuldigen met een nachtblauw). */
+function darken(ctx: CanvasRenderingContext2D, s: number, tint = "#39426a") {
+  ctx.save();
+  ctx.globalCompositeOperation = "multiply";
+  ctx.fillStyle = tint;
+  ctx.fillRect(0, 0, s, s);
+  ctx.restore();
+}
+
 /** Vlakke kleur met fijne vlekjes (licht en donker), naadloos herhaalbaar. */
 function grain(base: string, seed: number, amount: number, size = 64, dark = 0.12, light = 0.08): Def {
   return {
@@ -338,11 +347,12 @@ function ground(base: string, seed: number): Def {
  * Winkelpui voor de begane grond: grote etalageruiten, een deur, een gestreepte
  * luifel en een naambord. Kleur van luifel en bord per variant.
  */
-function shopfront(wall: string, awning: string, seed: number): Def {
+function shopfront(wall: string, awning: string, seed: number, night = false): Def {
   return {
     size: 128,
     draw: (ctx, s) => {
       grain(wall, seed, 600, 128, 0.1, 0.06).draw(ctx, s);
+      if (night) darken(ctx, s);
       // Naambord en luifel bovenin.
       ctx.fillStyle = "rgba(30,24,18,0.8)";
       ctx.fillRect(6, 6, s - 12, 16);
@@ -388,12 +398,13 @@ function shopfront(wall: string, awning: string, seed: number): Def {
  * Gevel: stucwerk met een rij ramen per verdieping. Een deel van de ramen brandt
  * warm (avond), de rest weerspiegelt de oranje lucht.
  */
-function facade(base: string, seed: number): Def {
+function facade(base: string, seed: number, night = false): Def {
   // Groot (128 px): bij de lage rij-camera zijn ramen dan ~1 m breed, niet baksteen-klein.
   return {
     size: 128,
     draw: (ctx, s) => {
       grain(base, seed, 700, 128, 0.1, 0.06).draw(ctx, s);
+      if (night) darken(ctx, s);
       const rnd = seeded(seed + 7);
       // Twee verdiepingen per tegel, met een lijst ertussen.
       for (const fy of [0, 64]) {
@@ -402,7 +413,8 @@ function facade(base: string, seed: number): Def {
         ctx.fillStyle = "rgba(255,240,210,0.18)";
         ctx.fillRect(0, fy + 58, s, 2);
         for (const wx of [14, 74]) {
-          const lit = rnd() < 0.3;
+          // Overdag brandt een enkel raam, 's nachts de meeste.
+          const lit = rnd() < (night ? 0.62 : 0.3);
           const wy = fy + 12, ww = 40, wh = 38;
           // Kozijn en vensterbank.
           ctx.fillStyle = "rgba(70,52,36,0.75)";
@@ -413,6 +425,9 @@ function facade(base: string, seed: number): Def {
           if (lit) {
             g.addColorStop(0, "#ffe6a8");
             g.addColorStop(1, "#eaa24a");
+          } else if (night) {
+            g.addColorStop(0, "#2a3150");
+            g.addColorStop(1, "#11141f");
           } else {
             g.addColorStop(0, "#d89a68");
             g.addColorStop(0.45, "#6a5c55");
@@ -517,6 +532,15 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   "sa-wall-sage": facade("#9eab92", 41),
   "sa-wall-sand": facade("#d7b98a", 43),
   "sa-wall-grey": facade("#a9a397", 47),
+  // Nacht: gevels en winkels met verlichte ramen (de rest volgt automatisch via "-night").
+  "sa-wall-beige-night": facade("#d3bf98", 31, true),
+  "sa-wall-peach-night": facade("#c9a183", 37, true),
+  "sa-wall-sage-night": facade("#9eab92", 41, true),
+  "sa-wall-sand-night": facade("#d7b98a", 43, true),
+  "sa-wall-grey-night": facade("#a9a397", 47, true),
+  "sa-shop-red-night": shopfront("#cdb48e", "#b8322a", 81, true),
+  "sa-shop-green-night": shopfront("#c2a685", "#2f7a4a", 83, true),
+  "sa-shop-blue-night": shopfront("#d2bf9c", "#2f5f9e", 87, true),
   "sa-roof-tar": grain("#5a4d43", 51, 300, 32, 0.2, 0.05),
   "sa-roof-grey": grain("#6d6862", 53, 300, 32, 0.2, 0.05),
   "candy-sprinkles": {
@@ -588,8 +612,18 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   },
 };
 
+/** Elk patroon heeft ook een "-night"-versie: hetzelfde, maar donkerder en blauwer. */
+function defFor(id: string): Def | undefined {
+  if (PATTERNS[id]) return PATTERNS[id];
+  if (id.endsWith("-night")) {
+    const base = PATTERNS[id.slice(0, -6)];
+    if (base) return { size: base.size, draw: (ctx, s) => (base.draw(ctx, s), darken(ctx, s)) };
+  }
+  return undefined;
+}
+
 export function hasPattern(id: string) {
-  return id in PATTERNS;
+  return defFor(id) != null;
 }
 
 /**
@@ -616,7 +650,7 @@ export function patternsInStyle(layers: { paint?: unknown; layout?: unknown }[])
 
 /** Tekent een patroon op 2× resolutie voor scherpe weergave. */
 export function renderPattern(id: string): { width: number; height: number; data: Uint8Array } | null {
-  const def = PATTERNS[id];
+  const def = defFor(id);
   if (!def || typeof document === "undefined") return null;
   const ratio = 2;
   const px = def.size * ratio;

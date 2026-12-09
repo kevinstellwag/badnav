@@ -50,6 +50,11 @@ export class DriveSimulator {
     return route.maxspeeds.some((m) => m != null);
   }
 
+  /** Versnelling live aanpassen (schuifbalk tijdens de simulatie). */
+  setSpeedup(x: number) {
+    this.opts.speedup = Math.max(0.5, Math.min(16, x));
+  }
+
   start() {
     this.syncRoute();
     this.timer = setInterval(() => this.tick(), TICK_MS);

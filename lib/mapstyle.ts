@@ -88,6 +88,11 @@ interface Palette {
   roofPatterns?: string[];
   /** Daken als effen kleur (Strak). */
   roofColors?: string[];
+  /** Winkelpuien op de begane grond (Avondstad). */
+  shopPatterns?: string[];
+  /** Lucht en licht (3D rijden). */
+  sky?: Record<string, string | number>;
+  light?: { color: string; intensity: number; position: [number, number, number] };
   /** Wegen in de 3D-rijthema's: stoeprand, stoep, wegdek en belijning. */
   driveRoad?: { curb: string; walk: string; walkPattern?: string; road: string; roadPattern?: string; center: string; centerDash?: boolean; edge: string };
   blockyHeights?: boolean;
@@ -314,6 +319,33 @@ const DRIVE: Palette = {
   waterLabel: "#e8f2f0",
   waterLabelHalo: "#2c4f57",
   driveRoad: { curb: "#6e6455", walk: "#b8ad94", walkPattern: "sa-concrete", road: "#4f4c48", roadPattern: "sa-asphalt", center: "#d8ae3a", edge: "#e9e4d6" },
+  shopPatterns: ["sa-shop-red", "sa-shop-green", "sa-shop-blue"],
+  // Laag, warm zonlicht van links achter; oranje lucht en dikke warme nevel aan de horizon.
+  light: { color: "#ffcf8f", intensity: 0.5, position: [1.15, 250, 62] },
+  sky: { "sky-color": "#d7894a", "horizon-color": "#f6c07a", "fog-color": "#e9a866", "sky-horizon-blend": 0.75, "horizon-fog-blend": 0.85, "fog-ground-blend": 0.35, "atmosphere-blend": 0 },
+};
+
+/** Avondstad bij nacht: dezelfde stad, donkerblauw, met verlichte ramen en een paarse gloed aan de horizon. */
+const night = (id?: string) => (id ? `${id}-night` : undefined);
+const DRIVE_NIGHT: Palette = {
+  ...DRIVE,
+  background: "#262a3a",
+  backgroundPattern: night(DRIVE.backgroundPattern),
+  waterPattern: night(DRIVE.waterPattern),
+  patterns: Object.fromEntries(Object.entries(DRIVE.patterns!).map(([k, v]) => [k, night(v)])),
+  extrusionPatterns: DRIVE.extrusionPatterns!.map((x) => night(x)!),
+  roofPatterns: DRIVE.roofPatterns!.map((x) => night(x)!),
+  shopPatterns: DRIVE.shopPatterns!.map((x) => night(x)!),
+  building: "#1c1e28",
+  buildingLine: "#141620",
+  driveRoad: { curb: "#2a2b33", walk: "#4a4a50", walkPattern: "sa-concrete-night", road: "#22232a", roadPattern: "sa-asphalt-night", center: "#a08435", edge: "#8d8f99" },
+  label: "#c9cde0",
+  labelMajor: "#eef0f8",
+  labelHalo: "#1b1e2c",
+  waterLabel: "#9fc0d8",
+  waterLabelHalo: "#121a2a",
+  light: { color: "#8fa6ff", intensity: 0.28, position: [1.15, 230, 50] },
+  sky: { "sky-color": "#0a1030", "horizon-color": "#4b2f62", "fog-color": "#221d3a", "sky-horizon-blend": 0.7, "horizon-fog-blend": 0.8, "fog-ground-blend": 0.4, "atmosphere-blend": 0 },
 };
 
 /**
@@ -352,6 +384,36 @@ const CLEAN: Palette = {
   labelHalo: "#ffffff",
   waterLabel: "#3a6f8f",
   driveRoad: { curb: "#cbc8c0", walk: "#f6f5f2", road: "#c9ccd1", center: "#ffffff", centerDash: true, edge: "#ffffff" },
+  // Heldere dag: zacht wit licht van linksboven, lichtblauwe lucht met een witte horizon.
+  light: { color: "#ffffff", intensity: 0.32, position: [1.3, 210, 40] },
+  sky: { "sky-color": "#9cc8ee", "horizon-color": "#eef4fa", "fog-color": "#f1f4f7", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.75, "fog-ground-blend": 0.55, "atmosphere-blend": 0 },
+};
+
+/** Strak in donkere modus: antraciet, rustig, gedimde belijning; de groene route blijft het helderst. */
+const CLEAN_DARK: Palette = {
+  ...CLEAN,
+  background: "#16191e",
+  residential: "#191c21",
+  park: "#1a2a21",
+  wood: "#18261e",
+  grass: "#1b2b22",
+  farmland: "#1a1d21",
+  sand: "#24231f",
+  ice: "#2a2d31",
+  wetland: "#18261f",
+  water: "#0f2233",
+  waterway: "#0f2233",
+  building: "#2a2e34",
+  buildingLine: "#23272c",
+  extrusion: ["#3a3f47", "#363b43", "#3d424a"],
+  roofColors: ["#2e3238", "#2b2f35"],
+  label: "#a3aaa6",
+  labelMajor: "#dde2df",
+  labelHalo: "#16191e",
+  waterLabel: "#6d9cb8",
+  driveRoad: { curb: "#3a3e44", walk: "#24272c", road: "#2e3238", center: "#aab0b8", centerDash: true, edge: "#8d939b" },
+  light: { color: "#cdd8ff", intensity: 0.22, position: [1.3, 210, 40] },
+  sky: { "sky-color": "#0d1526", "horizon-color": "#26344a", "fog-color": "#1b2333", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.75, "fog-ground-blend": 0.5, "atmosphere-blend": 0 },
 };
 
 const ZOMBIE: Palette = {
@@ -428,9 +490,9 @@ export function paletteFor(theme: MapTheme, dark: boolean): Palette {
     case "lego":
       return LEGO;
     case "drive":
-      return DRIVE;
+      return dark ? DRIVE_NIGHT : DRIVE;
     case "clean3d":
-      return CLEAN;
+      return dark ? CLEAN_DARK : CLEAN;
     case "zombie":
       return ZOMBIE;
     case "space":
@@ -449,7 +511,9 @@ export function routeColors(theme: MapTheme, dark: boolean): RouteColors {
       return { line: "#e3170a", casing: "#1b2a34", traveled: "#8a8d88", fastest: "#f4f4f4", fastestCase: "#3f4240" };
     case "clean3d":
       // Groene gidslijn (huisstijl), strak en zonder gloed.
-      return { line: "#139168", casing: "#0b5c44", traveled: "#a9b0ad", fastest: "#b9bec4", fastestCase: "#8d949b" };
+      return dark
+        ? { line: "#2fbf86", casing: "#0b3a2b", traveled: "#4d5553", fastest: "#59625f", fastestCase: "#1d2221" }
+        : { line: "#139168", casing: "#0b5c44", traveled: "#a9b0ad", fastest: "#b9bec4", fastestCase: "#8d949b" };
     case "drive":
       // Paars-roze gidslijn op de weg, zoals de route in een game.
       return { line: "#d94cf0", casing: "#5b1470", glow: "#e27bff", traveled: "#8a7c6a", fastest: "#cfc2a6", fastestCase: "#5a4d3c" };
@@ -626,7 +690,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     minzoom: 13.5,
     filter: [">=", ["coalesce", ["get", "render_height"], 0], 9] as unknown as FilterSpecification,
     paint: {
-      "fill-extrusion-pattern": pick(["sa-shop-red", "sa-shop-green", "sa-shop-blue"]),
+      "fill-extrusion-pattern": pick(p.shopPatterns ?? ["sa-shop-red", "sa-shop-green", "sa-shop-blue"]),
       "fill-extrusion-base": 0,
       "fill-extrusion-height": SHOP_H,
       "fill-extrusion-opacity": 1,
@@ -1000,36 +1064,8 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     },
     layers,
     // Blokjes: zacht licht van linksboven (mooiere schaduwkanten aan de blokjes) en een blauwe lucht bij schuin kijken.
-    ...(theme === "clean3d"
-      ? {
-          // Heldere dag: zacht wit licht van linksboven, lichtblauwe lucht met een witte horizon.
-          light: { anchor: "map", color: "#ffffff", intensity: 0.32, position: [1.3, 210, 40] },
-          sky: {
-            "sky-color": "#9cc8ee",
-            "horizon-color": "#eef4fa",
-            "fog-color": "#f1f4f7",
-            "sky-horizon-blend": 0.6,
-            "horizon-fog-blend": 0.75,
-            "fog-ground-blend": 0.55,
-            "atmosphere-blend": 0,
-          },
-        }
-      : {}),
-    ...(theme === "drive"
-      ? {
-          // Laag, warm zonlicht van links achter; oranje lucht en dikke warme nevel aan de horizon.
-          light: { anchor: "map", color: "#ffcf8f", intensity: 0.5, position: [1.15, 250, 62] },
-          sky: {
-            "sky-color": "#d7894a",
-            "horizon-color": "#f6c07a",
-            "fog-color": "#e9a866",
-            "sky-horizon-blend": 0.75,
-            "horizon-fog-blend": 0.85,
-            "fog-ground-blend": 0.35,
-            "atmosphere-blend": 0,
-          },
-        }
-      : {}),
+    // 3D rijden: lucht en licht uit het palet (dag of nacht).
+    ...(isDriveTheme(theme) && p.sky && p.light ? { light: { anchor: "map", ...p.light }, sky: p.sky } : {}),
     ...(theme === "lego"
       ? {
           light: { anchor: "viewport", color: "#ffffff", intensity: 0.38, position: [1.2, 220, 35] },
@@ -1043,11 +1079,14 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
  * Stijl voor de minimap (radar) in de rij-weergave: eenvoudig en snel. Groen-grijs
  * land, blauw water, lichte wegen; geen gebouwen en geen namen.
  */
-export function radarStyle(variant: "game" | "clean" = "game"): StyleSpecification {
-  const c =
-    variant === "clean"
-      ? { bg: "#eceae5", green: "#d3e6c8", water: "#a9d0e8", minor: "#ffffff", major: "#ffffff", motorway: "#fbe6a6", caseC: "#c9c6bf" }
-      : { bg: "#5d6b4c", green: "#4f6640", water: "#3d6f92", minor: "#c9c4b4", major: "#e2ddce", motorway: "#e8cf7e", caseC: "" };
+export type RadarVariant = "game" | "game-night" | "clean" | "clean-dark";
+export function radarStyle(variant: RadarVariant = "game"): StyleSpecification {
+  const c = {
+    clean: { bg: "#eceae5", green: "#d3e6c8", water: "#a9d0e8", minor: "#ffffff", major: "#ffffff", motorway: "#fbe6a6", caseC: "#c9c6bf" },
+    "clean-dark": { bg: "#1a1d22", green: "#1d2b23", water: "#12283a", minor: "#3a3f46", major: "#4a5058", motorway: "#6b6447", caseC: "" },
+    game: { bg: "#5d6b4c", green: "#4f6640", water: "#3d6f92", minor: "#c9c4b4", major: "#e2ddce", motorway: "#e8cf7e", caseC: "" },
+    "game-night": { bg: "#232838", green: "#1f2a2a", water: "#1c2c4a", minor: "#6a6c7c", major: "#8a8c9c", motorway: "#9c8a52", caseC: "" },
+  }[variant];
   const road = (id: string, classes: string[], color: string, w: [number, number][]): LayerSpecification => ({
     id,
     type: "line",
