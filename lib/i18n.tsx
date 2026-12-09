@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { regionConfig, regionFromLanguage } from "./region";
+import type { CarId } from "./cars";
 import type { MapTheme } from "./mapstyle";
 import type { BadgeId, Category, Locale, Prefs, RouteStyle, StopKind, TrafficKind, Units } from "./types";
 import type { VehicleId } from "./vehicles";
@@ -114,6 +115,9 @@ export interface Messages {
     themes: Record<MapTheme, { label: string; sub: string }>;
     vehicle: string;
     vehicleAuto: string;
+    car: string;
+    carHint: string;
+    cars: Record<CarId, string>;
     vehicles: Record<VehicleId, string>;
     exploreKm: (km: string) => string;
     exploreClear: string;
@@ -398,6 +402,9 @@ const nl: Messages = {
       space: { label: "Neon", sub: "Sterren en neon" },
     },
     vehicle: "Positiepijl",
+    car: "Jouw auto",
+    carHint: "In 3D, met vering: hij duikt bij remmen en helt in bochten.",
+    cars: { sedan: "Sedan", taxi: "Taxi", sport: "Sportwagen", pickup: "Pick-up", lowrider: "Lowrider", van: "Busje" },
     vehicleAuto: "Bij weergave",
     vehicles: { arrow: "Pijl", rover: "Jeep", candy: "Snoepkar", lego: "Blokauto", sedan: "Sedan", zombie: "Nachtauto", spaceship: "Ruimteschip" },
     exploreKm: (km) => `${km} ontdekt`,
@@ -684,6 +691,9 @@ const en: Messages = {
       space: { label: "Neon", sub: "Stars and neon" },
     },
     vehicle: "Position marker",
+    car: "Your car",
+    carHint: "In 3D with suspension: it dives when braking and leans into bends.",
+    cars: { sedan: "Sedan", taxi: "Taxi", sport: "Sports car", pickup: "Pickup", lowrider: "Lowrider", van: "Van" },
     vehicleAuto: "Match style",
     vehicles: { arrow: "Arrow", rover: "Jeep", candy: "Candy cart", lego: "Block car", sedan: "Sedan", zombie: "Night car", spaceship: "Spaceship" },
     exploreKm: (km) => `${km} explored`,

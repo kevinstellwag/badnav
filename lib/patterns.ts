@@ -218,6 +218,173 @@ function grain(base: string, seed: number, amount: number, size = 64, dark = 0.1
 }
 
 /**
+ * Asfalt voor een lijn-patroon: de hoogte van de afbeelding loopt dwars over de weg,
+ * de breedte langs de weg. Donkere bandensporen in beide rijstroken, wat lichtere
+ * gerepareerde vlakken en fijne scheurtjes.
+ */
+function asphalt(): Def {
+  return {
+    size: 128,
+    draw: (ctx, s) => {
+      grain("#4c4945", 17, 2600, 128, 0.22, 0.07).draw(ctx, s);
+      const rnd = seeded(61);
+      // Bandensporen: twee per rijstrook, zacht donker.
+      for (const y of [0.17, 0.33, 0.67, 0.83]) {
+        const g = ctx.createLinearGradient(0, (y - 0.06) * s, 0, (y + 0.06) * s);
+        g.addColorStop(0, "rgba(0,0,0,0)");
+        g.addColorStop(0.5, "rgba(15,12,10,0.22)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, (y - 0.06) * s, s, 0.12 * s);
+      }
+      // Gerepareerde vlakken (iets donkerder, strakke randen).
+      for (let i = 0; i < 2; i++) {
+        ctx.fillStyle = "rgba(25,22,20,0.22)";
+        ctx.fillRect(rnd() * s * 0.8, rnd() * s * 0.8, 18 + rnd() * 26, 10 + rnd() * 16);
+      }
+      // Scheurtjes.
+      ctx.strokeStyle = "rgba(15,12,10,0.4)";
+      ctx.lineWidth = 0.8;
+      for (let c = 0; c < 4; c++) {
+        let x = rnd() * s, y = rnd() * s;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let k = 0; k < 5; k++) {
+          x += (rnd() - 0.5) * 14;
+          y += (rnd() - 0.5) * 8;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    },
+  };
+}
+
+/** Stoep voor een lijn-patroon: betontegels met voegen dwars op de weg en een lichte rand aan de buitenkant. */
+function sidewalk(): Def {
+  return {
+    size: 128,
+    draw: (ctx, s) => {
+      grain("#b7ab90", 19, 1800, 128, 0.12, 0.08).draw(ctx, s);
+      // Tegelvoegen dwars op de weg, om de 32 px.
+      ctx.fillStyle = "rgba(70,60,45,0.35)";
+      for (let x = 0; x < s; x += 32) ctx.fillRect(x, 0, 1.2, s);
+      // Wat vlekken en verkleuring per tegel.
+      const rnd = seeded(71);
+      for (let x = 0; x < s; x += 32) {
+        ctx.fillStyle = `rgba(${rnd() > 0.5 ? "0,0,0" : "255,240,210"},${0.03 + rnd() * 0.05})`;
+        ctx.fillRect(x + 1, 0, 31, s);
+      }
+      // Stoeprand: lichte bovenkant aan beide buitenranden.
+      ctx.fillStyle = "rgba(235,228,210,0.8)";
+      ctx.fillRect(0, 0, s, 4);
+      ctx.fillRect(0, s - 4, s, 4);
+    },
+  };
+}
+
+/** Gras met plukjes (korte streepjes in licht en donker groen) en een paar droge plekken. */
+function grass(base: string, seed: number): Def {
+  return {
+    size: 128,
+    draw: (ctx, s) => {
+      grain(base, seed, 1400, 128, 0.16, 0.07).draw(ctx, s);
+      const rnd = seeded(seed + 1);
+      for (let i = 0; i < 6; i++) {
+        const x = rnd() * s, y = rnd() * s, r = 8 + rnd() * 16;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, "rgba(170,150,90,0.35)");
+        g.addColorStop(1, "rgba(170,150,90,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, s, s);
+      }
+      ctx.lineCap = "round";
+      for (let i = 0; i < 420; i++) {
+        const x = rnd() * s, y = rnd() * s;
+        ctx.strokeStyle = rnd() > 0.5 ? "rgba(140,160,80,0.5)" : "rgba(40,55,20,0.45)";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rnd() - 0.5) * 2.5, y - 2 - rnd() * 3);
+        ctx.stroke();
+      }
+    },
+  };
+}
+
+/** Zanderige grond met steentjes. */
+function ground(base: string, seed: number): Def {
+  return {
+    size: 128,
+    draw: (ctx, s) => {
+      grain(base, seed, 1600, 128, 0.14, 0.08).draw(ctx, s);
+      const rnd = seeded(seed + 3);
+      for (let i = 0; i < 70; i++) {
+        const x = rnd() * s, y = rnd() * s, r = 0.6 + rnd() * 1.6;
+        ctx.fillStyle = "rgba(60,45,30,0.35)";
+        ctx.beginPath();
+        ctx.arc(x + 0.5, y + 0.6, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rnd() > 0.5 ? "rgba(225,210,180,0.7)" : "rgba(150,130,100,0.7)";
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+  };
+}
+
+/**
+ * Winkelpui voor de begane grond: grote etalageruiten, een deur, een gestreepte
+ * luifel en een naambord. Kleur van luifel en bord per variant.
+ */
+function shopfront(wall: string, awning: string, seed: number): Def {
+  return {
+    size: 128,
+    draw: (ctx, s) => {
+      grain(wall, seed, 600, 128, 0.1, 0.06).draw(ctx, s);
+      // Naambord en luifel bovenin.
+      ctx.fillStyle = "rgba(30,24,18,0.8)";
+      ctx.fillRect(6, 6, s - 12, 16);
+      ctx.fillStyle = "rgba(255,226,160,0.85)";
+      for (let i = 0; i < 7; i++) ctx.fillRect(14 + i * 15, 12, 9, 4);
+      for (let i = 0; i < 8; i++) {
+        ctx.fillStyle = i % 2 ? awning : "#efe6d2";
+        ctx.beginPath();
+        ctx.moveTo(4 + i * 15, 24);
+        ctx.lineTo(19 + i * 15, 24);
+        ctx.lineTo(19 + i * 15, 36);
+        ctx.lineTo(4 + i * 15, 36);
+        ctx.fill();
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.fillRect(4, 36, s - 8, 3);
+      // Etalages (warm verlicht) en een deur.
+      const glass = (x: number, w: number) => {
+        ctx.fillStyle = "rgba(50,38,26,0.9)";
+        ctx.fillRect(x - 2, 42, w + 4, 80);
+        const g = ctx.createLinearGradient(0, 44, 0, 120);
+        g.addColorStop(0, "#ffd99a");
+        g.addColorStop(0.6, "#c98b4f");
+        g.addColorStop(1, "#5a4636");
+        ctx.fillStyle = g;
+        ctx.fillRect(x, 44, w, 76);
+        ctx.fillStyle = "rgba(255,255,255,0.18)";
+        ctx.fillRect(x + 4, 46, 4, 70);
+      };
+      glass(8, 46);
+      glass(84, 36);
+      ctx.fillStyle = "rgba(55,40,28,0.95)";
+      ctx.fillRect(60, 46, 20, 78);
+      ctx.fillStyle = "rgba(255,220,150,0.6)";
+      ctx.fillRect(63, 50, 14, 30);
+      ctx.fillStyle = "#d8b04a";
+      ctx.fillRect(75, 88, 3, 3);
+    },
+  };
+}
+
+/**
  * Gevel: stucwerk met een rij ramen per verdieping. Een deel van de ramen brandt
  * warm (avond), de rest weerspiegelt de oranje lucht.
  */
@@ -317,12 +484,15 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   "brick-roof-white": baseplate("white"),
   "brick-roof-orange": baseplate("orange"),
   /* --- Avondstad --- */
-  "sa-ground": grain("#a58d62", 3, 900, 96),
-  "sa-grass": grain("#6f7a3d", 5, 1100, 96, 0.16, 0.07),
-  "sa-wood": grain("#55622f", 9, 1100, 96, 0.18, 0.05),
-  "sa-dirt": grain("#b49a6a", 11, 700, 96),
-  "sa-asphalt": grain("#4f4c48", 17, 700, 64, 0.2, 0.06),
-  "sa-concrete": grain("#b8ad94", 19, 500, 64, 0.12, 0.08),
+  "sa-ground": ground("#a58d62", 3),
+  "sa-dirt": ground("#b49a6a", 11),
+  "sa-grass": grass("#6f7a3d", 5),
+  "sa-wood": grass("#55622f", 9),
+  "sa-asphalt": asphalt(),
+  "sa-concrete": sidewalk(),
+  "sa-shop-red": shopfront("#cdb48e", "#b8322a", 81),
+  "sa-shop-green": shopfront("#c2a685", "#2f7a4a", 83),
+  "sa-shop-blue": shopfront("#d2bf9c", "#2f5f9e", 87),
   "sa-water": grain("#3c6a74", 23, 400, 96, 0.08, 0.1),
   "sa-wall-beige": facade("#d3bf98", 31),
   "sa-wall-peach": facade("#c9a183", 37),

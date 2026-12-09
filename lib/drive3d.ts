@@ -21,6 +21,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import maplibregl, { type CustomLayerInterface, type Map as MLMap } from "maplibre-gl";
 import type { LngLat, RouteResult, RouteStep } from "./types";
+import { CAR_SPECS, type CarId, type CarSpec } from "./cars";
 export { LANE_OFFSET, offsetPoint } from "./lane";
 
 export interface DriveState {
@@ -77,108 +78,351 @@ function blobTexture() {
   return t;
 }
 
+/** Alle geometrie en materialen in een boom opruimen. */
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    mesh.geometry?.dispose?.();
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+    else mat?.dispose?.();
+  });
+}
+
+/** Avondlucht als omgevingsbeeld (equirectangulair): oranje boven, gloed aan de horizon, warme grond. */
+function skyTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, "#c9773f");
+  g.addColorStop(0.42, "#f4b56c");
+  g.addColorStop(0.5, "#ffe1a8");
+  g.addColorStop(0.53, "#8a7656");
+  g.addColorStop(1, "#4d4030");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 128);
+  // Lage zon (een felle vlek op de horizon).
+  const sun = ctx.createRadialGradient(70, 60, 0, 70, 60, 34);
+  sun.addColorStop(0, "rgba(255,250,220,1)");
+  sun.addColorStop(1, "rgba(255,210,140,0)");
+  ctx.fillStyle = sun;
+  ctx.fillRect(0, 0, 256, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 /* ------------------------------------------------------------- modellen */
 
-/** Sedan uit de jaren '80: zijprofiel uitgetrokken over de breedte, met ruiten, wielen en lampen. */
-function buildCar(): THREE.Group {
-  const car = new THREE.Group();
-  const W = 1.84;
-  // Zijprofiel (y = vooruit, z = omhoog), achterbumper → voorbumper.
-  const profile = new THREE.Shape();
-  const pts: [number, number][] = [
-    [-2.45, 0.32], [-2.45, 0.78], [-2.3, 0.94], [-1.3, 0.97], [-0.78, 1.4], [0.42, 1.42], [1.02, 0.99], [2.3, 0.9], [2.45, 0.74], [2.45, 0.32],
-  ];
-  profile.moveTo(pts[0][0], pts[0][1]);
-  for (const [a, b] of pts.slice(1)) profile.lineTo(a, b);
-  profile.closePath();
-  // Uittrekken langs z, daarna draaien: vorm-x → vooruit (y), vorm-y → omhoog (z), uittrek → breedte (x).
+/* -------------------------------------------------------- auto's + vering */
+
+/** Glanzende lak en chroom: realistisch maar niet te (wat speelgoedachtig blijft het mooiste). */
+function paintMaterial(color: string) {
+  // Lakkleur blijft leidend; de glanslaag geeft alleen een zachte weerspiegeling van de lucht.
+  return new THREE.MeshPhysicalMaterial({ color, metalness: 0.05, roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.3 });
+}
+
+/** Zachte rode/witte gloed achter een lamp (remlicht, koplamp). */
+function glowTexture(rgb: string) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, `rgba(${rgb},1)`);
+  g.addColorStop(0.35, `rgba(${rgb},0.45)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+interface Vehicle {
+  root: THREE.Group;
+  /** Geveerd deel (carrosserie); draait om het zwaartepunt. */
+  body: THREE.Group;
+  wheels: { pivot: THREE.Group; tyre: THREE.Group; front: boolean; side: number; y: number }[];
+  tail: THREE.MeshBasicMaterial;
+  brakeGlow: THREE.MeshBasicMaterial;
+  spec: CarSpec;
+}
+
+/** Hoogte van het zwaartepunt: daaromheen duikt en helt de carrosserie. */
+const CG = 0.55;
+
+function buildVehicle(spec: CarSpec): Vehicle {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.z = CG;
+  root.add(body);
+  const inner = new THREE.Group();
+  inner.position.z = -CG;
+  body.add(inner);
+
+  const W = spec.width;
+  const rear = spec.body[0][0];
+  const front = spec.body[spec.body.length - 1][0];
   const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0));
-  const extrude = (shape: THREE.Shape, depth: number, bevel = 0.05) => {
+  const extrude = (pts: [number, number][], depth: number, bevel = 0.05) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(pts[0][0], pts[0][1]);
+    for (const [a, b] of pts.slice(1)) shape.lineTo(a, b);
+    shape.closePath();
     const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2 });
     g.applyMatrix4(basis);
     g.translate(-depth / 2, 0, 0);
     return g;
   };
-  const paint = new THREE.MeshPhongMaterial({ color: 0x46694c, specular: 0xb8a888, shininess: 80 });
-  const body = new THREE.Mesh(extrude(profile, W - 0.1), paint);
-  car.add(body);
+  const paint = paintMaterial(spec.paint);
+  inner.add(new THREE.Mesh(extrude(spec.body, W - 0.1), paint));
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x141a20, metalness: 0.1, roughness: 0.05, clearcoat: 1 });
+  inner.add(new THREE.Mesh(extrude(spec.glass, W - 0.06, 0.07), glass));
 
-  // Ruiten: het cabine-profiel iets breder, in donker glas.
-  const glassShape = new THREE.Shape();
-  // Iets groter dan de cabine, zodat het glas net buiten de carrosserie ligt.
-  // Bovenrand onder de daklijn: het dak blijft in lakkleur, alleen de ramen zijn glas.
-  const gp: [number, number][] = [[-1.42, 0.95], [-0.86, 1.34], [0.5, 1.36], [1.16, 0.95]];
-  glassShape.moveTo(gp[0][0], gp[0][1]);
-  for (const [a, b] of gp.slice(1)) glassShape.lineTo(a, b);
-  glassShape.closePath();
-  const glass = new THREE.MeshPhongMaterial({ color: 0x1b2026, specular: 0xffc58a, shininess: 120 });
-  // Met dezelfde afgeronde rand als de carrosserie, plus een paar cm: dan ligt het glas er echt buiten.
-  car.add(new THREE.Mesh(extrude(glassShape, W - 0.06, 0.07), glass));
-  // B-stijl in lakkleur over het zijraam.
-  const pillar = new THREE.Mesh(new THREE.BoxGeometry(W + 0.06, 0.14, 0.42), paint);
-  pillar.position.set(0, -0.15, 1.18);
-  car.add(pillar);
-
-  // Bumpers (chroom), lampen en kenteken.
-  const chrome = new THREE.MeshPhongMaterial({ color: 0xa7adb3, specular: 0xffffff, shininess: 90 });
-  for (const y of [-2.56, 2.56]) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(W + 0.06, 0.14, 0.17), chrome);
-    b.position.set(0, y, 0.42);
-    car.add(b);
-  }
-  const tail = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
-  const head = new THREE.MeshBasicMaterial({ color: 0xfff1c8 });
-  for (const x of [-0.62, 0.62]) {
-    const t = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.18), tail);
-    t.position.set(x, -2.53, 0.68);
-    car.add(t);
-    const h = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.13), head);
-    h.position.set(x, 2.53, 0.64);
-    car.add(h);
-  }
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.03, 0.12), new THREE.MeshBasicMaterial({ color: 0xe9e3cf }));
-  plate.position.set(0, -2.54, 0.6);
-  // Donkere sierlijst onderlangs: geeft de carrosserie diepte.
-  const trim = new THREE.MeshLambertMaterial({ color: 0x1d2420 });
-  for (const x of [-(W / 2 + 0.005), W / 2 + 0.005]) {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 4.0, 0.12), trim);
-    strip.position.set(x, 0, 0.42);
-    car.add(strip);
-  }
-  // Achteruitkijkspiegels.
-  for (const x of [-(W / 2 + 0.12), W / 2 + 0.12]) {
-    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.1), paint);
-    mirror.position.set(x, 0.95, 1.02);
-    car.add(mirror);
-  }
-  car.add(plate);
-
-  // Wielen: band + wieldop.
-  const tyre = new THREE.MeshLambertMaterial({ color: 0x161616 });
-  const cap = new THREE.MeshPhongMaterial({ color: 0x9aa0a6, shininess: 60 });
-  const tyreG = new THREE.CylinderGeometry(0.33, 0.33, 0.24, 14);
-  tyreG.rotateZ(Math.PI / 2);
-  const capG = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 10);
-  capG.rotateZ(Math.PI / 2);
-  for (const x of [-(W / 2 - 0.02), W / 2 - 0.02]) {
-    for (const y of [-1.5, 1.45]) {
-      const t = new THREE.Mesh(tyreG, tyre);
-      t.position.set(x, y, 0.33);
-      car.add(t);
-      const c = new THREE.Mesh(capG, cap);
-      c.position.set(x, y, 0.33);
-      car.add(c);
+  // Sierstreep langs beide kanten.
+  if (spec.stripe) {
+    const m = new THREE.MeshStandardMaterial({ color: spec.stripe.color, roughness: 0.4 });
+    for (const x of [-(W / 2 + 0.006), W / 2 + 0.006]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.02, front - rear - 0.3, spec.stripe.h), m);
+      strip.position.set(x, (front + rear) / 2, spec.stripe.z);
+      inner.add(strip);
     }
   }
 
-  // Schaduw eronder.
+  // Bumpers, kenteken, lampen.
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xc9ced3, metalness: 1, roughness: 0.18 });
+  const blackTrim = new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.6 });
+  const bumper = spec.rims === "black" ? blackTrim : chrome;
+  const bz = spec.body[0][1] + 0.12;
+  for (const y of [rear - 0.08, front + 0.08]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(W + 0.06, 0.14, 0.17), bumper);
+    b.position.set(0, y, bz);
+    inner.add(b);
+  }
+  const tail = new THREE.MeshBasicMaterial({ color: 0xb3180e });
+  const head = new THREE.MeshBasicMaterial({ color: 0xfff1c8 });
+  const brakeGlow = new THREE.MeshBasicMaterial({ map: glowTexture("255,40,20"), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
+  for (const x of [-(W / 2 - 0.28), W / 2 - 0.28]) {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.17), tail);
+    t.position.set(x, rear - 0.07, spec.lightZ);
+    inner.add(t);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.8), brakeGlow);
+    glow.rotation.x = Math.PI / 2;
+    glow.position.set(x, rear - 0.16, spec.lightZ);
+    inner.add(glow);
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.06, 0.14), head);
+    h.position.set(x, front + 0.07, spec.lightZ - 0.04);
+    inner.add(h);
+  }
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.03, 0.12), new THREE.MeshBasicMaterial({ color: 0xe9e3cf }));
+  plate.position.set(0, rear - 0.09, spec.lightZ - 0.1);
+  inner.add(plate);
+  for (const x of [-(W / 2 + 0.12), W / 2 + 0.12]) {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.1), paint);
+    const wy = spec.glass[spec.glass.length - 1][0] - 0.12;
+    mirror.position.set(x, wy, spec.glass[spec.glass.length - 1][1] + 0.06);
+    inner.add(mirror);
+  }
+
+  // Extra's per model.
+  if (spec.extras?.includes("taxi-sign")) {
+    const c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 40;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#fff3a8";
+    ctx.fillRect(0, 0, 128, 40);
+    ctx.fillStyle = "#1c1c1c";
+    ctx.font = '900 30px "Arial Black", Arial, sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText("TAXI", 64, 31);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const signM = new THREE.MeshBasicMaterial({ map: tex });
+    const roofZ = Math.max(...spec.body.map((p) => p[1]));
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.32, 0.24), [blackTrim, blackTrim, signM, signM, new THREE.MeshBasicMaterial({ color: 0xfff3a8 }), blackTrim]);
+    sign.position.set(0, -0.15, roofZ + 0.16);
+    inner.add(sign);
+  }
+  if (spec.extras?.includes("spoiler")) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(W - 0.1, 0.32, 0.05), blackTrim);
+    wing.position.set(0, rear + 0.2, 0.98);
+    inner.add(wing);
+    for (const x of [-(W / 2 - 0.3), W / 2 - 0.3]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.16), blackTrim);
+      post.position.set(x, rear + 0.22, 0.9);
+      inner.add(post);
+    }
+  }
+  if (spec.extras?.includes("bed")) {
+    // Open laadbak: donkere bodem met ribbels, net binnen de rand.
+    const bedLen = -0.58 - rear - 0.2;
+    const liner = new THREE.Mesh(new THREE.BoxGeometry(W - 0.28, bedLen, 0.02), new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.9 }));
+    liner.position.set(0, rear + 0.1 + bedLen / 2, 1.035);
+    inner.add(liner);
+    for (let i = 0; i < 6; i++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.05, bedLen - 0.1, 0.02), blackTrim);
+      rib.position.set(-0.6 + i * 0.24, rear + 0.1 + bedLen / 2, 1.05);
+      inner.add(rib);
+    }
+  }
+
+  // Wielen (ongeveerd): band, velg en een paar spaken zodat je ze ziet draaien.
+  const tyreM = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.95 });
+  const rimColor = { steel: 0xa9afb5, chrome: 0xe0e4e8, gold: 0xd8b04a, black: 0x2e3134 }[spec.rims];
+  const rimM = new THREE.MeshStandardMaterial({ color: rimColor, metalness: spec.rims === "steel" ? 0.6 : 1, roughness: spec.rims === "steel" ? 0.4 : 0.15 });
+  const r = spec.wheelR;
+  const tyreG = new THREE.CylinderGeometry(r, r, spec.wheelW, 18);
+  tyreG.rotateZ(Math.PI / 2);
+  const rimG = new THREE.CylinderGeometry(r * 0.6, r * 0.6, spec.wheelW + 0.02, 14);
+  rimG.rotateZ(Math.PI / 2);
+  const spokeG = new THREE.BoxGeometry(spec.wheelW + 0.03, r * 1.1, r * 0.14);
+  const wheels: Vehicle["wheels"] = [];
+  for (const [y, isFront] of [[spec.axles[0], false], [spec.axles[1], true]] as const) {
+    for (const side of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * (W / 2 - 0.02), y, r);
+      const tyre = new THREE.Group();
+      tyre.add(new THREE.Mesh(tyreG, tyreM), new THREE.Mesh(rimG, rimM));
+      for (let k = 0; k < 3; k++) {
+        const spoke = new THREE.Mesh(spokeG, rimM);
+        spoke.rotation.x = (k / 3) * Math.PI;
+        tyre.add(spoke);
+      }
+      pivot.add(tyre);
+      root.add(pivot);
+      wheels.push({ pivot, tyre, front: isFront, side, y });
+    }
+  }
+
+  // Schaduw onder de auto (op de grond, beweegt niet mee met de vering).
+  const len = front - rear;
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.6, 5.6),
+    new THREE.PlaneGeometry(W + 0.8, len + 0.8),
     new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false }),
   );
-  shadow.position.z = 0.03;
-  car.add(shadow);
-  return car;
+  shadow.position.set(0, (front + rear) / 2, 0.03);
+  root.add(shadow);
+  return { root, body, wheels, tail, brakeGlow, spec };
+}
+
+/** Kleine pseudo-willekeur op een geheel getal (voor hobbels in de weg). */
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+/**
+ * Wegdek-hoogte (m) op afstand s langs de route, per wielspoor (-1 links, 1 rechts):
+ * zachte golving, fijne ruwheid en af en toe een hobbel of putdeksel.
+ */
+function roadHeight(s: number, track: number) {
+  let h = 0.006 * Math.sin(s * 0.55 + track * 0.9) + 0.004 * Math.sin(s * 1.9 + track * 2.3) + 0.0015 * Math.sin(s * 7.3 + track);
+  const cell = Math.floor(s / 17);
+  for (const c of [cell - 1, cell, cell + 1]) {
+    const r = hash(c * 3 + (track > 0 ? 1 : 0));
+    if (r < 0.28) {
+      const at = c * 17 + hash(c + 9) * 17;
+      const d = (s - at) / 0.45;
+      h += (r < 0.08 ? -0.022 : 0.028) * Math.exp(-d * d);
+    }
+  }
+  return h;
+}
+
+/**
+ * Vering en rijgedrag: een veer-demper per beweging (op en neer, duiken, hellen),
+ * aangestuurd door snelheid, versnelling, bochten en het wegdek.
+ */
+export class CarPhysics {
+  heave = 0; heaveV = 0;
+  pitch = 0; pitchV = 0;
+  roll = 0; rollV = 0;
+  v = 0; a = 0; yaw = 0;
+  s = 0; spin = 0; steer = 0; still = 0; brake = 0;
+  private lastX: number | null = null;
+  private lastY = 0;
+  private lastH = 0;
+
+  step(car: Vehicle, dt: number, x: number, y: number, heading: number, t: number) {
+    const spec = car.spec;
+    if (this.lastX == null) {
+      this.lastX = x; this.lastY = y; this.lastH = heading;
+      return;
+    }
+    // Snelheid, versnelling en draaisnelheid uit de beweging (gladgestreken).
+    const dist = Math.hypot(x - this.lastX, y - this.lastY);
+    const vNow = dt > 0 ? dist / dt : this.v;
+    const vPrev = this.v;
+    this.v += (Math.min(vNow, 60) - this.v) * (1 - Math.exp(-dt * 6));
+    const aNow = dt > 0 ? (this.v - vPrev) / dt : 0;
+    this.a += (Math.max(-9, Math.min(6, aNow)) - this.a) * (1 - Math.exp(-dt * 4));
+    let dh = heading - this.lastH;
+    dh = ((dh + 540) % 360) - 180;
+    const yawNow = dt > 0 ? (dh * Math.PI) / 180 / dt : 0;
+    this.yaw += (Math.max(-1.5, Math.min(1.5, yawNow)) - this.yaw) * (1 - Math.exp(-dt * 5));
+    this.lastX = x; this.lastY = y; this.lastH = heading;
+    this.s += dist;
+    this.spin -= dist / spec.wheelR;
+    this.still = this.v < 0.4 ? this.still + dt : 0;
+
+    // Stuurhoek voorwielen (fietsmodel): draaisnelheid × wielbasis / snelheid.
+    const wb = spec.axles[1] - spec.axles[0];
+    const steerT = this.v > 0.5 ? Math.max(-0.55, Math.min(0.55, (-this.yaw * wb) / this.v)) : this.steer * 0.98;
+    this.steer += (steerT - this.steer) * (1 - Math.exp(-dt * 8));
+
+    // Wegdek onder elk wiel.
+    const rh = (wy: number, side: number) => roadHeight(this.s + wy, side);
+    const fl = rh(spec.axles[1], -1), fr = rh(spec.axles[1], 1), rl = rh(spec.axles[0], -1), rr = rh(spec.axles[0], 1);
+
+    // Doelstanden: duiken bij remmen, hurken bij optrekken, hellen in bochten, plus het wegdek.
+    const soft = spec.softness;
+    const lat = this.v * this.yaw; // dwarsversnelling (m/s²)
+    let heaveT = (fl + fr + rl + rr) / 4;
+    let pitchT = Math.max(-0.07, Math.min(0.07, this.a * 0.011 * soft)) + ((fl + fr) / 2 - (rl + rr) / 2) / wb;
+    const rollT = Math.max(-0.085, Math.min(0.085, lat * 0.013 * soft)) + ((rl + fl) / 2 - (rr + fr) / 2) / spec.width;
+    // Lowrider: hydrauliek laten stuiteren als je even stilstaat.
+    if (spec.extras?.includes("hop") && this.still > 1.2) {
+      const hop = Math.max(0, Math.sin((this.still - 1.2) * 4.2));
+      heaveT += 0.16 * hop * hop;
+      pitchT += 0.05 * hop * Math.sin((this.still - 1.2) * 2.1);
+    }
+
+    // Veer-demper, in kleine stapjes (stabiel ook bij haperende beelden).
+    const w = 2 * Math.PI * spec.springHz;
+    const z = spec.damping;
+    const n = Math.max(1, Math.ceil(dt / 0.008));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.heaveV += (w * w * (heaveT - this.heave) - 2 * z * w * this.heaveV) * h;
+      this.heave += this.heaveV * h;
+      this.pitchV += (w * w * (pitchT - this.pitch) - 2 * z * w * this.pitchV) * h;
+      this.pitch += this.pitchV * h;
+      this.rollV += (w * w * 0.9 * (rollT - this.roll) - 2 * z * w * this.rollV) * h;
+      this.roll += this.rollV * h;
+    }
+
+    // Remlichten: feller bij afremmen.
+    this.brake += ((this.a < -0.7 || this.still > 0.3 ? 1 : 0) - this.brake) * (1 - Math.exp(-dt * 10));
+
+    // Motor en wegdek laten de carrosserie fijn trillen (sneller rijden = meer geroezemoes).
+    const buzz = 0.0012 + Math.min(0.0022, this.v * 0.00012);
+    const shakeZ = buzz * (Math.sin(t * 2 * Math.PI * 29) + 0.6 * Math.sin(t * 2 * Math.PI * 47 + 1.3));
+    const shakeR = buzz * 0.9 * Math.sin(t * 2 * Math.PI * 23 + 0.4);
+
+    car.body.position.z = CG + this.heave + shakeZ;
+    car.body.rotation.set(this.pitch, -this.roll + shakeR, 0);
+    for (const wh of car.wheels) {
+      wh.pivot.position.z = spec.wheelR + rh(wh.y, wh.side);
+      wh.pivot.rotation.z = wh.front ? this.steer : 0;
+      wh.tyre.rotation.x = this.spin;
+    }
+    car.tail.color.setRGB(0.55 + 0.45 * this.brake, 0.06 + 0.08 * this.brake, 0.04);
+    car.brakeGlow.opacity = 0.85 * this.brake;
+  }
 }
 
 /** Palmkruin: 8 hangende bladen rond de top, samengevoegd tot één vorm. */
@@ -203,13 +447,15 @@ function palmCrown(): THREE.BufferGeometry {
 /* ------------------------------------------------------------- de laag */
 
 interface Placement {
+  poles: { m: THREE.Matrix4; tops: THREE.Vector3[] }[];
+  bushes: { m: THREE.Matrix4; color: THREE.Color }[];
   lamps: THREE.Matrix4[];
   palms: { trunk: THREE.Matrix4; crown: THREE.Matrix4 }[];
   trees: { trunk: THREE.Matrix4; crown: THREE.Matrix4; color: THREE.Color }[];
   shadows: THREE.Matrix4[];
 }
 
-export function createDriveLayer(map: MLMap) {
+export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
   let renderer: THREE.WebGLRenderer | null = null;
@@ -226,8 +472,18 @@ export function createDriveLayer(map: MLMap) {
   const world = new THREE.Group();
   scene.add(world);
 
-  const car = buildCar();
-  scene.add(car);
+  // Je auto (verwisselbaar) met vering.
+  let car = buildVehicle(CAR_SPECS[carId] ?? CAR_SPECS.sedan);
+  scene.add(car.root);
+  let physics = new CarPhysics();
+  const setCar = (id: CarId) => {
+    if (car.spec === CAR_SPECS[id]) return;
+    scene.remove(car.root);
+    disposeTree(car.root);
+    car = buildVehicle(CAR_SPECS[id] ?? CAR_SPECS.sedan);
+    scene.add(car.root);
+    physics = new CarPhysics();
+  };
 
   const MAX = 420;
   const dark = new THREE.MeshLambertMaterial({ color: 0x3b4450 });
@@ -254,11 +510,51 @@ export function createDriveLayer(map: MLMap) {
     new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false }),
     MAX * 2,
   );
-  for (const m of [lampPole, lampArm, lampHead, palmTrunk, palmTop, treeTrunk, treeTop, shadowMesh]) {
+  // Lichtkegel onder elke lantaarn: zacht, warm, doorzichtig (sfeer bij schemer).
+  const coneG = new THREE.ConeGeometry(2.4, 7.0, 20, 1, true);
+  coneG.rotateX(Math.PI / 2);
+  coneG.translate(1.9, 0, 3.75);
+  const lampCone = new THREE.InstancedMesh(
+    coneG,
+    new THREE.MeshBasicMaterial({ color: 0xffc777, transparent: true, opacity: 0.075, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+    MAX,
+  );
+  // Houten elektriciteitspaal met dwarsarm en isolatoren.
+  const wood = new THREE.MeshLambertMaterial({ color: 0x6b5238 });
+  const utilPole = new THREE.InstancedMesh(pole(0.12, 0.17, 9.2, 7), wood, MAX);
+  const crossG = new THREE.BoxGeometry(2.3, 0.12, 0.12);
+  crossG.translate(0, 0, 8.7);
+  const utilArm = new THREE.InstancedMesh(crossG, wood, MAX);
+  const insG = mergeGeometries([-0.9, 0, 0.9].map((x) => {
+    const g = new THREE.CylinderGeometry(0.05, 0.07, 0.22, 6);
+    g.rotateX(Math.PI / 2);
+    g.translate(x, 0, 8.88);
+    return g.toNonIndexed();
+  }))!;
+  const utilIns = new THREE.InstancedMesh(insG, new THREE.MeshLambertMaterial({ color: 0xd9d4c8 }), MAX);
+  // Draden tussen de palen (één tekenopdracht voor alle draden).
+  const wires = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x2b241c }));
+  wires.frustumCulled = false;
+  world.add(wires);
+  // Struiken: lage, hoekige bollen in verschillende groenen.
+  const bushG = new THREE.IcosahedronGeometry(1, 0);
+  bushG.scale(1.25, 1.25, 0.85);
+  bushG.translate(0, 0, 0.55);
+  const bushes = new THREE.InstancedMesh(bushG, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), MAX);
+
+  for (const m of [lampPole, lampArm, lampHead, lampCone, utilPole, utilArm, utilIns, bushes, palmTrunk, palmTop, treeTrunk, treeTop, shadowMesh]) {
     m.count = 0;
     m.frustumCulled = false;
     world.add(m);
   }
+
+  // Lage zon aan de horizon (west-zuidwest), met een zachte gloed.
+  const sunMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(420, 420),
+    new THREE.MeshBasicMaterial({ map: glowTexture("255,214,150"), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }),
+  );
+  sunMesh.rotation.order = "ZXY";
+  scene.add(sunMesh);
 
   // Verkeerslichten bij afslagen en de zwevende pijl met tekst.
   const lights = new THREE.Group();
@@ -370,7 +666,39 @@ export function createDriveLayer(map: MLMap) {
       return true;
     };
 
-    const out: Placement = { lamps: [], palms: [], trees: [], shadows: [] };
+    const out: Placement = { poles: [], bushes: [], lamps: [], palms: [], trees: [], shadows: [] };
+    // Elektriciteitspalen om de 46 m aan de linkerkant, met draden ertussen.
+    for (let k = Math.ceil(from / 46); k * 46 <= to && out.poles.length < MAX; k++) {
+      const d = k * 46 + 11;
+      if (turns.some((t) => Math.abs(t - d) < 15)) continue;
+      const p = pointAt(d);
+      const nx = -p.fy, ny = p.fx; // links
+      const x = p.x + nx * 8.6, y = p.y + ny * 8.6;
+      if (!free(x, y, 3.5)) continue;
+      const ang = Math.atan2(ny, nx); // dwarsarm haaks op de weg
+      const m = new THREE.Matrix4().makeRotationZ(ang).setPosition(x, y, 0);
+      const tops = [-0.9, 0, 0.9].map((o) => new THREE.Vector3(x + nx * o, y + ny * o, 8.95));
+      out.poles.push({ m, tops });
+      out.shadows.push(new THREE.Matrix4().makeScale(1, 1, 1).setPosition(x, y, 0.04));
+    }
+    // Struiken langs de rand, om de 9 m met toeval.
+    for (let k = Math.ceil(from / 9); k * 9 <= to && out.bushes.length < MAX; k++) {
+      for (const side of [-1, 1]) {
+        const rnd = seeded(k * 104729 + (side > 0 ? 5 : 11));
+        if (rnd() < 0.62) continue;
+        const d = k * 9 + (rnd() - 0.5) * 5;
+        if (turns.some((t) => Math.abs(t - d) < 14)) continue;
+        const p = pointAt(d);
+        const off = 6.6 + rnd() * 3;
+        const nx = p.fy * side, ny = -p.fx * side;
+        const x = p.x + nx * off, y = p.y + ny * off;
+        if (!free(x, y, 3.6)) continue;
+        const sc = 0.6 + rnd() * 0.6;
+        const m = new THREE.Matrix4().makeRotationZ(rnd() * 6.3).scale(new THREE.Vector3(sc, sc * (0.8 + rnd() * 0.4), sc)).setPosition(x, y, 0);
+        out.bushes.push({ m, color: new THREE.Color().setHSL(0.22 + rnd() * 0.07, 0.4 + rnd() * 0.2, 0.2 + rnd() * 0.08) });
+        out.shadows.push(new THREE.Matrix4().makeScale(2.8 * sc, 2.8 * sc, 1).setPosition(x, y, 0.035));
+      }
+    }
     // Lantaarnpalen om de 36 m, afwisselend rechts en links, 6,5 m uit het midden.
     for (let k = Math.ceil(from / 36); k * 36 <= to && out.lamps.length < MAX; k++) {
       const d = k * 36;
@@ -426,6 +754,31 @@ export function createDriveLayer(map: MLMap) {
     fill(lampPole, out.lamps);
     fill(lampArm, out.lamps);
     fill(lampHead, out.lamps);
+    fill(lampCone, out.lamps);
+    fill(utilPole, out.poles.map((p) => p.m));
+    fill(utilArm, out.poles.map((p) => p.m));
+    fill(utilIns, out.poles.map((p) => p.m));
+    fill(bushes, out.bushes.map((b) => b.m));
+    out.bushes.forEach((b, i) => bushes.setColorAt(i, b.color));
+    if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
+    // Draden: doorhangend (kettinglijn benaderd met een sinus), tussen opeenvolgende palen.
+    const wv: number[] = [];
+    for (let i = 1; i < out.poles.length; i++) {
+      const A = out.poles[i - 1].tops, B = out.poles[i].tops;
+      if (A[1].distanceTo(B[1]) > 75) continue;
+      for (let w = 0; w < 3; w++) {
+        const segs = 10;
+        for (let k = 0; k < segs; k++) {
+          for (const f of [k / segs, (k + 1) / segs]) {
+            const sag = Math.sin(Math.PI * f) * 0.75;
+            wv.push(A[w].x + (B[w].x - A[w].x) * f, A[w].y + (B[w].y - A[w].y) * f, A[w].z + (B[w].z - A[w].z) * f - sag);
+          }
+        }
+      }
+    }
+    wires.geometry.dispose();
+    wires.geometry = new THREE.BufferGeometry();
+    wires.geometry.setAttribute("position", new THREE.Float32BufferAttribute(wv, 3));
     fill(palmTrunk, out.palms.map((p) => p.trunk));
     fill(palmTop, out.palms.map((p) => p.crown));
     fill(treeTrunk, out.trees.map((p) => p.trunk));
@@ -450,6 +803,7 @@ export function createDriveLayer(map: MLMap) {
   /* ---------------------------------------------- per beeld */
   let state: DriveState | null = null;
   const t0 = performance.now();
+  let lastFrame = t0;
 
   const update = (s: DriveState) => {
     state = s;
@@ -482,14 +836,30 @@ export function createDriveLayer(map: MLMap) {
       renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
       renderer.autoClear = false;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      // Omgeving voor weerspiegelingen in lak, chroom en ramen: de avondlucht.
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromEquirectangular(skyTexture()).texture;
+      scene.environmentRotation.set(Math.PI / 2, 0, 0); // onze "omhoog" is z
+      scene.environmentIntensity = 0.35;
+      pmrem.dispose();
     },
     render: (_gl, opts) => {
       if (!renderer || !state || !origin) return;
       const s = state;
       // Auto op zijn plek (lokaal), wereld verschoven zodat de auto het nulpunt is.
       const [cx, cy] = toLocal(s.pos);
-      car.position.set(0, 0, 0);
-      car.rotation.set(0, 0, (-s.heading * Math.PI) / 180);
+      // Zon: vaste richting (250°), 1 km weg, naar de auto gekeerd.
+      const az = (250 * Math.PI) / 180;
+      sunMesh.position.set(Math.sin(az) * 1000, Math.cos(az) * 1000, 60);
+      // Vlak kijkt langs lokaal -y; draai die naar de auto (oorsprong).
+      sunMesh.rotation.set(Math.PI / 2, 0, -az);
+
+      // Rijgedrag: vering, duiken, hellen, trillen.
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - lastFrame) / 1000);
+      lastFrame = now;
+      physics.step(car, dt, cx, cy, s.heading, (now - t0) / 1000);
+      car.root.rotation.set(0, 0, (-s.heading * Math.PI) / 180);
       world.position.set(-cx, -cy, 0);
 
       // Zwevende pijl + tekst bij de volgende afslag.
@@ -519,8 +889,8 @@ export function createDriveLayer(map: MLMap) {
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       renderer.resetState();
       renderer.render(scene, camera);
-      // Pijl laten zweven: blijven tekenen zolang hij in beeld is.
-      if (sign.group.visible) map.triggerRepaint();
+      // Blijven tekenen: de vering en het trillen bewegen ook als de kaart stilstaat.
+      map.triggerRepaint();
     },
     onRemove: () => {
       renderer?.dispose();
@@ -531,15 +901,8 @@ export function createDriveLayer(map: MLMap) {
   return {
     layer,
     update,
-    dispose: () => {
-      scene.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        mesh.geometry?.dispose?.();
-        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-        else mat?.dispose?.();
-      });
-    },
+    setCar,
+    dispose: () => disposeTree(scene),
   };
 }
 

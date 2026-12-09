@@ -562,6 +562,26 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
   const ROOF = theme === "drive" ? 0.5 : 1.2;
   const wallHeight = ["-", height, ROOF] as unknown as ExpressionSpecification;
 
+  /* ------------------------------------------------ Avondstad: winkelpuien */
+
+  /** Begane grond van hogere panden (≥ 9 m): een winkelpui met etalages en luifel. */
+  const SHOP_H = 4.2;
+  const driveShops = (): LayerSpecification => ({
+    id: "drive-shops",
+    type: "fill-extrusion",
+    source: "openmaptiles",
+    "source-layer": "building",
+    minzoom: 13.5,
+    filter: [">=", ["coalesce", ["get", "render_height"], 0], 9] as unknown as FilterSpecification,
+    paint: {
+      "fill-extrusion-pattern": pick(["sa-shop-red", "sa-shop-green", "sa-shop-blue"]),
+      "fill-extrusion-base": 0,
+      "fill-extrusion-height": SHOP_H,
+      "fill-extrusion-opacity": 1,
+      "fill-extrusion-vertical-gradient": false,
+    },
+  });
+
   /* ------------------------------------------------ Avondstad: wegen */
 
   /**
@@ -854,11 +874,17 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
         ...(p.extrusionPatterns ? { "fill-extrusion-pattern": pick(p.extrusionPatterns) } : {}),
         // Met daken: de muren houden één plaatdikte onder de dakrand op.
         "fill-extrusion-height": p.roofPatterns ? wallHeight : height,
-        "fill-extrusion-base": p.blockyHeights ? 0 : (["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification),
+        "fill-extrusion-base": p.blockyHeights
+          ? 0
+          : theme === "drive"
+            ? // Avondstad: hogere panden beginnen boven de winkelpui (zie "drive-shops").
+              (["case", [">=", ["coalesce", ["get", "render_height"], 0], 9], SHOP_H, ["coalesce", ["get", "render_min_height"], 0]] as unknown as ExpressionSpecification)
+            : (["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification),
         "fill-extrusion-opacity": p.extrusionOpacity,
         "fill-extrusion-vertical-gradient": true,
       },
     },
+    ...(theme === "drive" ? [driveShops()] : []),
     ...(p.roofPatterns ? [brickRoofs()] : []),
     ...(theme === "lego" ? brickTrees() : []),
     {
