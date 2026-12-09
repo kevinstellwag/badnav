@@ -108,6 +108,29 @@ export default function BottomSheet({
     [heights, onSnapChange, snap],
   );
 
+  // Kop en inhoud scrollen samen. Scrol je, dan gaat het blad vanzelf helemaal open;
+  // veeg je bovenaan naar beneden, dan zakt het terug naar half.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const touch = useRef<{ y: number; top: number; done: boolean } | null>(null);
+  useEffect(() => {
+    if (snap !== "open" && scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [snap]);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el && el.scrollTop > 6 && snap !== "open" && dragH === null) onSnapChange("open");
+  };
+  const onTouchStart = (e: React.TouchEvent) => {
+    touch.current = { y: e.touches[0].clientY, top: scrollRef.current?.scrollTop ?? 0, done: false };
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    const t = touch.current;
+    if (!t || t.done || snap !== "open") return;
+    if (t.top <= 0 && (scrollRef.current?.scrollTop ?? 0) <= 0 && e.touches[0].clientY - t.y > 60) {
+      t.done = true;
+      onSnapChange("half");
+    }
+  };
+
   return (
     <section
       className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-xl flex-col rounded-t-[26px] bg-white shadow-[0_-1px_0_rgba(16,24,20,0.06),0_-10px_36px_-14px_rgba(16,24,20,0.3)] dark:bg-ink-850 dark:shadow-[0_-8px_40px_-12px_rgba(0,0,0,0.6)]"
@@ -118,19 +141,23 @@ export default function BottomSheet({
       aria-label="ViaVia"
     >
       <div
-        className="shrink-0 cursor-grab touch-none select-none px-5 pt-2.5 active:cursor-grabbing"
+        className="shrink-0 cursor-grab touch-none select-none px-5 pb-2 pt-2.5 active:cursor-grabbing"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-ink-300 dark:bg-ink-600" aria-hidden />
-        {header}
+        <div className="mx-auto h-1.5 w-10 rounded-full bg-ink-300 dark:bg-ink-600" aria-hidden />
       </div>
       <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5"
         style={{ paddingBottom: "calc(var(--sab) + 20px)" }}
       >
+        {header}
         {children}
       </div>
     </section>

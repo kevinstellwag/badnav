@@ -2,11 +2,10 @@
 
 import dynamic from "next/dynamic";
 import {
+  ThumbsUp,
   ChevronRight,
-  Clock,
   Crosshair,
   ExternalLink,
-  Globe,
   Info,
   Layers,
   Leaf,
@@ -27,13 +26,13 @@ import KindIcon, { KindBadge } from "./KindIcon";
 import MapStyleSheet from "./MapStyleSheet";
 import NavigationView from "./NavigationView";
 import OptionsSheet from "./OptionsSheet";
+import PlaceSheet, { type PlaceInfo } from "./PlaceSheet";
 import { CategoryChips, StyleSelector } from "./RouteOptions";
-import SearchPanel, { newSlot, type Slot } from "./SearchPanel";
+import SearchPanel, { MAX_VIA, newSlot, type Slot } from "./SearchPanel";
 import TrafficIcon from "./TrafficIcon";
 import type { MapHandle } from "./MapView";
 import { useNavigation } from "@/hooks/useNavigation";
 import { appleMapsUrl, googleMapsUrl, stopsToWaypoints } from "@/lib/deeplinks";
-import { formatHours } from "@/lib/describe";
 import { exploredKm, onExploredChange, recordPosition } from "@/lib/explore";
 import { atDistance, cumulative, nearestOnLine } from "@/lib/geo";
 import { highlightsOf } from "@/lib/highlights";
@@ -42,6 +41,7 @@ import { KIND_COLOR } from "@/lib/kinds";
 import { MAP_THEMES, type MapTheme } from "@/lib/mapstyle";
 import { onBackButton, setStatusBar, shareImage } from "@/lib/native";
 import { newSeed, planRoute } from "@/lib/planner";
+import { placeKey, useLikes } from "@/lib/likes";
 import { regionConfig, regionFromCoord, regionFromLanguage } from "@/lib/region";
 import { isNight } from "@/lib/sun";
 import { mainHit } from "@/lib/traffic";
@@ -109,6 +109,8 @@ export default function App() {
   const [stage, setStage] = useState<"fastest" | "places" | "route">("fastest");
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [place, setPlace] = useState<PlaceInfo | null>(null);
+  const closePlace = useCallback(() => setPlace(null), []);
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [snap, setSnap] = useState<SheetSnap>("half");
   const [sheetH, setSheetH] = useState(300);
@@ -125,7 +127,11 @@ export default function App() {
 
   const start = slots[0].place;
   const end = slots[slots.length - 1].place;
-  const via = useMemo(() => slots.slice(1, -1).map((s) => s.place).filter((p): p is Place => Boolean(p)), [slots]);
+  // Jouw eigen tussenstops (de stops die ViaVia zelf koos, staan er wel tussen maar tellen hier niet).
+  const via = useMemo(
+    () => slots.slice(1, -1).filter((s) => !s.auto).map((s) => s.place).filter((p): p is Place => Boolean(p)),
+    [slots],
+  );
   const ready = Boolean(start && end);
 
   const flash = useCallback((msg: string) => {
@@ -300,16 +306,24 @@ export default function App() {
   );
 
   // Andere punten gekozen: was er al een route, dan meteen opnieuw; anders terug naar begin.
-  const pointsKey = slots.map((s) => (s.place ? fmtLatLng(s.place.coord) : "-")).join(";");
+  const pointsKey = slots
+    .filter((s) => !s.auto)
+    .map((s) => (s.place ? fmtLatLng(s.place.coord) : "-"))
+    .join(";");
+  const endsKey = `${start ? fmtLatLng(start.coord) : "-"}>${end ? fmtLatLng(end.coord) : "-"}`;
   const lastPoints = useRef(pointsKey);
+  const lastEnds = useRef(endsKey);
   useEffect(() => {
     if (lastPoints.current === pointsKey) return;
     lastPoints.current = pointsKey;
-    setRemoved(new Set());
+    // Andere vertrek- of bestemming: weggehaalde stops mogen weer meedoen.
+    const removedNow = lastEnds.current === endsKey ? removed : new Set<string>();
+    lastEnds.current = endsKey;
+    setRemoved(removedNow);
     const hadPlan = status === "done" || status === "loading";
     abortRef.current?.abort();
     if (hadPlan && ready) {
-      const id = setTimeout(() => void run({ removed: new Set() }), 250);
+      const id = setTimeout(() => void run({ removed: removedNow }), 250);
       return () => clearTimeout(id);
     }
     setPlan(null);
@@ -371,21 +385,95 @@ export default function App() {
 
   const selectStop = useCallback(
     (id: string) => {
-      setSelected((cur) => (cur === id ? null : id));
+      setSelected(id);
       const s = plan?.stops.find((x) => x.id === id);
-      if (s) mapRef.current?.flyTo(s.coord, 14.5);
-      setSnap((cur) => (cur === "open" || cur === "collapsed" ? "half" : cur));
-      window.setTimeout(() => rowRefs.current[id]?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 420);
+      if (!s) return;
+      mapRef.current?.flyTo(s.coord, 14.5);
+      setPlace({ id: s.id, kind: s.kind, name: s.name, coord: s.coord, details: s.details, why: s.why, facts: s.facts, role: "stop", custom: s.custom });
     },
     [plan],
   );
+
+  /** Een plek onderweg (nog geen stop) openen. */
+  const selectSight = useCallback(
+    (id: string) => {
+      const s = plan?.sights.find((x) => x.id === id);
+      if (!s) return;
+      mapRef.current?.flyTo(s.coord, 15);
+      setPlace({ id: s.id, kind: s.kind, name: s.name, coord: s.coord, details: s.details, why: s.why, facts: s.facts, role: "sight" });
+    },
+    [plan],
+  );
+
+  /** Een plek onderweg als eigen tussenstop toevoegen, op de goede plek in de volgorde. */
+  const addSight = (p: PlaceInfo) => {
+    setPlace(null);
+    if (!plan) return;
+    if (slots.slice(1, -1).filter((x) => !x.auto && x.place).length >= MAX_VIA) return flash(t.toast.tooMany);
+    const line = plan.route.geometry.coordinates;
+    const acc = cumulative(line);
+    const at = (c: LngLat) => nearestOnLine(line, acc, c).along;
+    const mine = at(p.coord);
+    setSlots((cur) => {
+      const clean = cur.filter((x, k) => k === 0 || k === cur.length - 1 || x.place);
+      let i = clean.length - 1;
+      for (let k = 1; k < clean.length - 1; k++) {
+        if (clean[k].place && at(clean[k].place!.coord) > mine) {
+          i = k;
+          break;
+        }
+      }
+      const slot = newSlot();
+      slot.place = { label: p.name, sub: p.details?.address, coord: p.coord };
+      return [...clean.slice(0, i), slot, ...clean.slice(i)];
+    });
+  };
 
   /** Een automatisch gekozen stop overslaan: opnieuw plannen zonder die plek. */
   const skipStop = (id: string) => {
     const next = new Set(removed).add(id);
     setRemoved(next);
+    setSlots((cur) => cur.filter((s) => s.auto?.stopId !== id));
     void run({ removed: next });
   };
+
+  /** Een stop uit de route halen: je eigen stop verdwijnt uit het zoekpaneel, een gekozen stop wordt overgeslagen. */
+  const removeStop = (s: Plan["stops"][number]) => {
+    if (!s.custom) return skipStop(s.id);
+    setSlots((cur) => {
+      const i = cur.findIndex((x, k) => k > 0 && k < cur.length - 1 && !x.auto && x.place && Math.abs(x.place.coord[0] - s.coord[0]) < 1e-5 && Math.abs(x.place.coord[1] - s.coord[1]) < 1e-5);
+      return i > 0 ? cur.filter((_, k) => k !== i) : cur;
+    });
+  };
+
+  // Na het plannen: de stops die ViaVia koos, als regels in het zoekpaneel op de juiste plek.
+  useEffect(() => {
+    if (!plan) {
+      setSlots((cur) => (cur.some((s) => s.auto) ? cur.filter((s) => !s.auto) : cur));
+      return;
+    }
+    setSlots((cur) => {
+      const users = cur.slice(1, -1).filter((s) => !s.auto);
+      const remaining = users.filter((s) => s.place);
+      const empty = users.filter((s) => !s.place);
+      const prevAuto = new Map(cur.filter((s) => s.auto).map((s) => [s.auto!.stopId, s.id]));
+      const mid: Slot[] = [];
+      for (const st of plan.stops) {
+        if (st.custom) {
+          const i = remaining.findIndex((u) => Math.abs(u.place!.coord[0] - st.coord[0]) < 1e-5 && Math.abs(u.place!.coord[1] - st.coord[1]) < 1e-5);
+          if (i >= 0) mid.push(remaining.splice(i, 1)[0]);
+        } else {
+          mid.push({
+            id: prevAuto.get(st.id) ?? `auto-${st.id}`,
+            place: { label: st.name, sub: t.kinds[st.kind], coord: st.coord },
+            auto: { stopId: st.id, kind: st.kind },
+          });
+        }
+      }
+      return [cur[0], ...mid, ...remaining, ...empty, cur[cur.length - 1]];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan]);
 
   /* ---------------------------------------------------------------- Links */
   const links = useMemo(() => {
@@ -519,6 +607,9 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planId]);
+
+  // Plekken waar je eerder een duimpje aan gaf (alleen op dit toestel).
+  const { liked } = useLikes();
 
   // Afstand vanaf de start voor elke stop ("na 23 km").
   const stopAlong = useMemo(() => {
@@ -758,9 +849,26 @@ export default function App() {
                       <KindBadge kind={s.kind} size={34} />
                     </span>
                     <span className="min-w-0 flex-1 pt-0.5">
-                      <span className="flex items-baseline justify-between gap-2">
-                        <span className="truncate text-[15px] font-semibold">{s.name}</span>
-                        <span className="tnum shrink-0 text-[12px] text-ink-400">{t.plan.at(dist(along))}</span>
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[15px] font-semibold">{s.name}</span>
+                          {liked(placeKey(s.name, s.coord)) && <ThumbsUp size={13} className="shrink-0 fill-accent text-accent" aria-label={t.place.liked} />}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          <span className="tnum text-[12px] text-ink-400">{t.plan.at(dist(along))}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeStop(s);
+                            }}
+                            aria-label={t.plan.removeStop}
+                            title={t.plan.removeStop}
+                            className="-mr-1 grid h-8 w-8 place-items-center rounded-full text-ink-400 transition hover:bg-ink-100 hover:text-ink-700 dark:hover:bg-ink-700 dark:hover:text-ink-200"
+                          >
+                            <X size={16} />
+                          </button>
+                        </span>
                       </span>
                       <span className="block truncate text-[13px] leading-snug text-ink-500 dark:text-ink-400">
                         {s.custom ? [t.plan.yourStop, s.reason].filter(Boolean).join(" · ") : `${t.kinds[s.kind]}${s.reason ? ` · ${s.reason.split(" · ")[0]}` : ""}`}
@@ -789,39 +897,9 @@ export default function App() {
                           )}
                         </span>
                       )}
-                      {isSel && (
-                        <span className="fade-up mt-2.5 flex flex-wrap gap-2">
-                          {s.details?.openingHours && (
-                            <span className="flex max-w-full items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[12px] text-ink-600 ring-1 ring-ink-200 dark:bg-ink-850 dark:text-ink-300 dark:ring-ink-700">
-                              <Clock size={12} />
-                              <span className="truncate">{formatHours(s.details.openingHours, locale)}</span>
-                            </span>
-                          )}
-                          {s.details?.website && (
-                            <a
-                              href={s.details.website}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[12px] font-medium text-ink-700 ring-1 ring-ink-200 transition hover:bg-ink-50 dark:bg-ink-850 dark:text-ink-200 dark:ring-ink-700"
-                            >
-                              <Globe size={12} /> {/wikipedia\.org/.test(s.details.website) ? t.plan.wikipedia : t.plan.website}
-                            </a>
-                          )}
-                          {!s.custom && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                skipStop(s.id);
-                              }}
-                              className="flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[12px] font-medium text-ink-700 ring-1 ring-ink-200 transition hover:bg-ink-50 dark:bg-ink-850 dark:text-ink-200 dark:ring-ink-700"
-                            >
-                              <X size={12} /> {t.plan.skipStop}
-                            </button>
-                          )}
-                        </span>
-                      )}
+                      <span className="mt-1.5 flex items-center gap-1 text-[12.5px] font-medium text-accent dark:text-accent-bright">
+                        {t.place.more} <ChevronRight size={13} />
+                      </span>
                     </span>
                   </div>
                 </li>
@@ -840,7 +918,7 @@ export default function App() {
                 <li key={s.id}>
                   <button
                     type="button"
-                    onClick={() => mapRef.current?.flyTo(s.coord, 15)}
+                    onClick={() => selectSight(s.id)}
                     className="flex max-w-[16rem] items-center gap-1.5 rounded-full bg-white py-1.5 pl-2 pr-3 text-[12.5px] font-medium text-ink-700 ring-1 ring-inset ring-ink-200 transition hover:bg-ink-50 active:scale-[0.97] dark:bg-ink-850 dark:text-ink-200 dark:ring-ink-700"
                   >
                     <span style={{ color: KIND_COLOR[s.kind] }}>
@@ -945,6 +1023,7 @@ export default function App() {
         userLocation={userLocation}
         selectedId={selected}
         onSelectStop={selectStop}
+        onSelectSight={selectSight}
         padding={{ top: panelBottom + 28, bottom: sheetH }}
         labels={mapLabels}
         onUserPan={() => nav.setFollowing(false)}
@@ -999,6 +1078,7 @@ export default function App() {
             bias={userLocation ?? start?.coord}
             onHeight={setPanelBottom}
             onToast={flash}
+            onRemoveAuto={skipStop}
           />
 
           <div
@@ -1064,6 +1144,16 @@ export default function App() {
         onClose={() => setMapStyleOpen(false)}
       />
 
+      <PlaceSheet
+        place={navigating ? null : place}
+        onClose={closePlace}
+        onAdd={addSight}
+        onRemove={(p) => {
+          setPlace(null);
+          const st = plan?.stops.find((x) => x.id === p.id);
+          if (st) removeStop(st);
+        }}
+      />
       <OptionsSheet
         open={optionsOpen}
         prefs={prefs}

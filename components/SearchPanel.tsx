@@ -3,12 +3,15 @@
 import { ArrowDownUp, GripVertical, LocateFixed, Loader2, MapPin, Plus, SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
-import type { LngLat, Place } from "@/lib/types";
+import type { LngLat, Place, StopKind } from "@/lib/types";
+import { KindBadge } from "./KindIcon";
 
 /** Eén regel in het zoekpaneel: vertrek, tussenstop of bestemming. */
 export interface Slot {
   id: string;
   place: Place | null;
+  /** Door ViaVia gekozen stop (highlight), niet door jou ingevuld. */
+  auto?: { stopId: string; kind: StopKind };
 }
 
 export const MAX_VIA = 5;
@@ -24,6 +27,8 @@ interface Props {
   bias?: LngLat;
   onHeight?: (h: number) => void;
   onToast: (msg: string) => void;
+  /** Een door ViaVia gekozen stop weghalen (de route wordt opnieuw gepland). */
+  onRemoveAuto: (stopId: string) => void;
 }
 
 function useDebounced<T>(value: T, ms: number) {
@@ -38,7 +43,12 @@ function useDebounced<T>(value: T, ms: number) {
 let nextId = 1;
 export const newSlot = (place: Place | null = null): Slot => ({ id: `s${Date.now().toString(36)}${nextId++}`, place });
 
-export default function SearchPanel({ slots, onChange, onLocate, locating, onOpenOptions, activeFilters, bias, onHeight, onToast }: Props) {
+/** Begin en eind zijn altijd gewone punten (een highlight die daar belandt, wordt vastgezet). */
+function pinEnds(slots: Slot[]): Slot[] {
+  return slots.map((s, i) => (i === 0 || i === slots.length - 1) && s.auto ? { ...s, auto: undefined } : s);
+}
+
+export default function SearchPanel({ slots, onChange, onLocate, locating, onOpenOptions, activeFilters, bias, onHeight, onToast, onRemoveAuto }: Props) {
   const { t, locale } = useI18n();
   const [active, setActive] = useState<string | null>(null);
   const [text, setText] = useState<Record<string, string>>({});
@@ -134,7 +144,7 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
   };
 
   const addStop = () => {
-    const via = slots.length - 2;
+    const via = slots.filter((s) => !s.auto).length - 2;
     if (via >= MAX_VIA) {
       onToast(t.search.maxStops(MAX_VIA));
       return;
@@ -147,8 +157,14 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
 
   const removeSlot = (id: string) => {
     if (slots.length <= 2) return;
-    onChange(slots.filter((s) => s.id !== id));
+    const slot = slots.find((s) => s.id === id);
     if (active === id) setActive(null);
+    // Door ViaVia gekozen: niet alleen weghalen, maar ook niet opnieuw kiezen.
+    if (slot?.auto) {
+      onRemoveAuto(slot.auto.stopId);
+      return;
+    }
+    onChange(pinEnds(slots.filter((s) => s.id !== id)));
   };
 
   const swap = () => onChange([...slots].reverse());
@@ -181,9 +197,12 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
     [drag, onChange],
   );
   const onHandleUp = useCallback(() => {
+    const moved = dragStart.current && slotsRef.current.findIndex((s) => s.id === drag?.id) !== dragStart.current.index;
     dragStart.current = null;
     setDrag(null);
-  }, []);
+    // Zelf geschoven? Dan worden de stops van ViaVia jouw stops, in deze volgorde.
+    if (moved) onChange(slotsRef.current.map((s) => (s.auto ? { ...s, auto: undefined } : s)));
+  }, [drag, onChange]);
 
   const canReorder = slots.length > 2;
 
@@ -206,6 +225,10 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
             <span className="h-3 w-3 rounded-full border-[2.5px] border-ink-500 bg-white dark:border-ink-300 dark:bg-ink-850" />
           ) : isEnd ? (
             <MapPin size={16} strokeWidth={2.6} className="text-danger" />
+          ) : slot.auto ? (
+            <span className="-mx-[3px] rounded-full ring-2 ring-white dark:ring-ink-850">
+              <KindBadge kind={slot.auto.kind} size={20} />
+            </span>
           ) : (
             <span className="h-2.5 w-2.5 rounded-full bg-ink-400 ring-2 ring-white dark:ring-ink-850" />
           )}
@@ -215,7 +238,7 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
           value={value}
           onChange={(e) => {
             setText((cur) => ({ ...cur, [slot.id]: e.target.value }));
-            if (slot.place) setPlace(slot.id, null);
+            if (slot.place || slot.auto) onChange(slotsRef.current.map((x) => (x.id === slot.id ? { ...x, place: null, auto: undefined } : x)));
           }}
           onFocus={(e) => {
             setActive(slot.id);
@@ -233,7 +256,7 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
           enterKeyHint="search"
           aria-label={label}
         />
-        {value && active === slot.id && !isVia && (
+        {value && active === slot.id && slots.length <= 2 && (
           <button
             type="button"
             onPointerDown={(e) => e.preventDefault()}
@@ -248,7 +271,7 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
             <X size={15} />
           </button>
         )}
-        {isVia && (
+        {slots.length > 2 && (
           <button
             type="button"
             onPointerDown={(e) => e.preventDefault()}

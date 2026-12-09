@@ -63,6 +63,8 @@ interface Props {
   userLocation?: LngLat;
   selectedId: string | null;
   onSelectStop: (id: string) => void;
+  /** Klik op een plek onderweg (stip op de kaart). */
+  onSelectSight?: (id: string) => void;
   /** Ruimte die de zoekpil (boven) en bottom sheet (onder) innemen. */
   padding: { top: number; bottom: number };
   labels: {
@@ -119,7 +121,7 @@ const END_PIN = `<svg width="30" height="38" viewBox="0 0 30 38" aria-hidden="tr
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const MapView = forwardRef<MapHandle, Props>(function MapView(
-  { theme, mapTheme, vehicle, plan, points, start, end, userLocation, selectedId, onSelectStop, padding, labels, nav, onUserPan },
+  { theme, mapTheme, vehicle, plan, points, start, end, userLocation, selectedId, onSelectStop, onSelectSight, padding, labels, nav, onUserPan },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -817,9 +819,18 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     if (plan && !inNav) {
       // Onderweg: kleine gekleurde stippen langs de route.
       for (const sight of plan.sights) {
-        const dot = el("h-3.5 w-3.5 rounded-full ring-[2.5px] ring-white shadow-[0_1px_3px_rgba(0,0,0,0.35)]");
-        (dot.firstElementChild as HTMLElement).style.background = KIND_COLOR[sight.kind];
+        // Een ruimer klikvlak om de stip, zodat hij op de telefoon goed te raken is.
+        const dot = el(
+          "grid h-7 w-7 cursor-pointer place-items-center",
+          `<span class="block h-3.5 w-3.5 rounded-full ring-[2.5px] ring-white shadow-[0_1px_3px_rgba(0,0,0,0.35)]" style="background:${KIND_COLOR[sight.kind]}"></span>`,
+        );
         dot.title = sight.name;
+        dot.setAttribute("role", "button");
+        dot.setAttribute("aria-label", sight.name);
+        dot.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onSelectSight?.(sight.id);
+        });
         add(dot, sight.coord);
       }
       // Labeltjes bij de grootste files.
@@ -906,7 +917,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       add(el("drop-shadow-[0_3px_4px_rgba(0,0,0,0.3)]", END_PIN), end, { anchor: "bottom" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, start, end, pointsKey, userLocation, selectedId, onSelectStop, navStops, vehicle, labels]);
+  }, [plan, start, end, pointsKey, userLocation, selectedId, onSelectStop, onSelectSight, navStops, vehicle, labels]);
 
   /* ------------------------------------------------- Explore: de mist */
   useEffect(() => {
