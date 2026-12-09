@@ -1160,6 +1160,8 @@ export default function App() {
           onClearBanner={nav.clearBanner}
           onInsets={setNavInsets}
           leftLift={isDriveTheme(mapTheme) ? 146 : 0}
+          simSpeed={nav.simSpeed}
+          onSimSpeed={nav.setSimSpeed}
         />
       ) : (
         <>

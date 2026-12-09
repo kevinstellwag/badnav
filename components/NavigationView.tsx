@@ -82,7 +82,14 @@ interface Props {
   onInsets: (insets: { top: number; bottom: number }) => void;
   /** Ruimte links onder die al bezet is (minimap in de rij-weergave), in px. */
   leftLift?: number;
+  /** Versnelling van de simulatie en het aanpassen ervan (schuifbalk). */
+  simSpeed?: number;
+  onSimSpeed?: (x: number) => void;
 }
+
+/** Standen van de schuifbalk: ½× (rustig kijken) tot 16× (snel door de rit). */
+const SIM_STEPS = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16];
+const fmtX = (x: number) => `${x === 0.5 ? "½" : String(x).replace(".", ",")}×`;
 
 function Lanes({ step, label }: { step: RouteStep; label: string }) {
   if (!step.lanes?.length || step.lanes.length > 8) return null;
@@ -121,9 +128,12 @@ export default function NavigationView({
   onMapStyle,
   onInsets,
   leftLift = 0,
+  simSpeed = 8,
+  onSimSpeed = () => {},
 }: Props) {
   const { t, locale, units, dist, dur, clock } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -357,6 +367,31 @@ export default function NavigationView({
           </button>
         )}
 
+        {/* Simulatiesnelheid: schuifbalk, werkt meteen (ook tijdens het rijden). */}
+        {simulate && simOpen && (
+          <div className="pointer-events-auto fade-up mt-2 rounded-2xl bg-white/95 px-4 py-3 shadow-lg ring-1 ring-black/5 backdrop-blur dark:bg-ink-850/95 dark:ring-white/10">
+            <div className="flex items-center justify-between text-[13px] font-semibold text-ink-800 dark:text-ink-100">
+              <span>{t.nav.simSpeed}</span>
+              <span className="tnum text-accent dark:text-accent-bright">{fmtX(simSpeed)}</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={SIM_STEPS.length - 1}
+              step={1}
+              value={Math.max(0, SIM_STEPS.findIndex((x) => x >= simSpeed))}
+              onChange={(e) => onSimSpeed(SIM_STEPS[Number(e.target.value)])}
+              aria-label={t.nav.simSpeed}
+              className="mt-2 w-full accent-[var(--color-accent,#139168)]"
+            />
+            <div className="mt-0.5 flex justify-between text-[11px] text-ink-400">
+              <span>½×</span>
+              <span>{t.nav.simReal}</span>
+              <span>16×</span>
+            </div>
+          </div>
+        )}
+
         <div className="mt-2 flex flex-wrap gap-2">
           {nav.trafficAhead && nav.trafficAhead.dist < 8000 && (
             <span className="pop-in tnum flex items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 text-[12.5px] font-bold text-white shadow-lg">
@@ -374,7 +409,14 @@ export default function NavigationView({
             </span>
           )}
           {simulate && (
-            <span className="rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-ink-700 shadow ring-1 ring-black/5 dark:bg-ink-850 dark:text-ink-200">{t.nav.sim}</span>
+            <button
+              type="button"
+              onClick={() => setSimOpen((v) => !v)}
+              aria-expanded={simOpen}
+              className="pointer-events-auto tnum rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-ink-700 shadow ring-1 ring-black/5 transition active:scale-95 dark:bg-ink-850 dark:text-ink-200"
+            >
+              {t.nav.sim} · {fmtX(simSpeed)}
+            </button>
           )}
           {nav.gps === "weak" && !simulate && (
             <span className="pop-in flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-ink-700 shadow dark:bg-ink-800 dark:text-ink-200">

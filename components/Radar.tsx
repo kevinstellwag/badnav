@@ -2,7 +2,7 @@
 
 import maplibregl, { type GeoJSONSource } from "maplibre-gl";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { radarStyle } from "@/lib/mapstyle";
+import { radarStyle, type RadarVariant } from "@/lib/mapstyle";
 import type { LngLat } from "@/lib/types";
 
 export interface RadarHandle {
@@ -16,8 +16,8 @@ interface Props {
   /** Volgende afslag, als stip op de radar. */
   turn: LngLat | null;
   size?: number;
-  /** "game" (Avondstad: donker, paarse route) of "clean" (Strak: licht, groene route). */
-  variant?: "game" | "clean";
+  /** Avondstad (game, game-night: paarse route) of Strak (clean, clean-dark: groene route). */
+  variant?: RadarVariant;
 }
 
 /**
@@ -26,7 +26,8 @@ interface Props {
  * midden. Een aparte, heel eenvoudige kaart, zodat hij de telefoon weinig kost.
  */
 const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size = 132, variant = "game" }, ref) {
-  const clean = variant === "clean";
+  const clean = variant === "clean" || variant === "clean-dark";
+  const cleanDark = variant === "clean-dark";
   const boxRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const northRef = useRef<HTMLDivElement>(null);
@@ -95,7 +96,7 @@ const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size 
       className="pointer-events-none relative overflow-hidden rounded-full shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
       style={
         clean
-          ? { width: size, height: size, border: "4px solid #ffffff", boxShadow: "0 4px 14px rgba(0,0,0,0.18)" }
+          ? { width: size, height: size, border: `4px solid ${cleanDark ? "#2a2e34" : "#ffffff"}`, boxShadow: "0 4px 14px rgba(0,0,0,0.18)" }
           : { width: size, height: size, border: "4px solid #1b1813", outline: "2px solid rgba(255,255,255,0.65)", outlineOffset: -7 }
       }
       aria-hidden

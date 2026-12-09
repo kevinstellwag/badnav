@@ -909,7 +909,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     // three.js pas laden als het nodig is (scheelt ~150 kB voor iedereen die het niet gebruikt).
     void import("@/lib/drive3d").then((mod) => {
       if (cancelled) return;
-      const d = mod.createDriveLayer(map, carRef.current, mapTheme === "clean3d" ? "clean" : "sunset");
+      // Wereld volgt de lichte/donkere modus.
+      const nightMode = theme === "dark";
+      const worldId = mapTheme === "clean3d" ? (nightMode ? "clean-dark" : "clean") : nightMode ? "night" : "sunset";
+      const d = mod.createDriveLayer(map, carRef.current, worldId);
       driveRef.current = d;
       if (styleLoaded.current && !map.getLayer("drive-3d")) map.addLayer(d.layer);
       // Breder beeldveld: meer "game", en de auto blijft goed zichtbaar.
@@ -925,7 +928,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       }
       map.setVerticalFieldOfView(36.87);
     };
-  }, [navActive, mapTheme]);
+  }, [navActive, mapTheme, theme]);
 
   // Afslagpijl op de kaart bij de volgende manoeuvre.
   const navNext = nav?.next ?? -1;
@@ -1251,7 +1254,17 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
           style={{ background: "radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(4,6,20,0.6) 100%)" }}
         />
       )}
-      {mapTheme === "drive" && (
+      {mapTheme === "drive" && theme === "dark" && (
+        <>
+          {/* Nacht: koele blauwe tint en een donkere rand. */}
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{ background: "linear-gradient(180deg, rgba(60,70,160,0.22) 0%, rgba(40,30,90,0.06) 45%, rgba(5,8,25,0.35) 100%)", mixBlendMode: "soft-light" }}
+          />
+          <div className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 55%, transparent 55%, rgba(4,6,20,0.5) 100%)" }} />
+        </>
+      )}
+      {mapTheme === "drive" && theme !== "dark" && (
         <>
           {/* Warme kleurtint van de avondzon en een donkere rand (vignet), zoals in een game. */}
           <div
@@ -1268,7 +1281,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         <div className="pointer-events-none fixed left-3 z-30" style={{ bottom: "calc(var(--sab) + 104px)" }}>
           <Radar
             ref={radarRef}
-            variant={mapTheme === "clean3d" ? "clean" : "game"}
+            // Opnieuw opbouwen bij wisselen tussen licht en donker (andere kaartstijl).
+            key={`${mapTheme}-${theme}`}
+            variant={mapTheme === "clean3d" ? (theme === "dark" ? "clean-dark" : "clean") : theme === "dark" ? "game-night" : "game"}
             route={nav.route.geometry.coordinates}
             turn={nav.next >= 0 ? (nav.route.steps[nav.next]?.location ?? null) : null}
           />
