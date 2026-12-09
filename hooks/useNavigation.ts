@@ -24,6 +24,8 @@ interface Options {
   locale: Locale;
   units: Units;
   speechLang: string;
+  /** Gesproken aanwijzingen standaard aan (instelling); tijdens een rit kun je ze nog dempen. */
+  voice?: boolean;
   onToast: (msg: string) => void;
 }
 
@@ -555,7 +557,7 @@ export function useNavigation(opts: Options) {
       stops,
       waypoints,
       plain: fastest,
-      muted: speech.isMuted(),
+      muted: (speech.setMuted(o.voice === false), speech.isMuted()),
       gps: o.simulate ? "ok" : "searching",
       traffic: plan.traffic?.events ?? null,
       trafficHits: cur.trafficHits,
