@@ -317,8 +317,12 @@ function wayMiddle(geom: { lat: number; lon: number }[]): { coord: LngLat; path:
   return { coord: pts[Math.floor(pts.length / 2)], path };
 }
 
-function details(t: Record<string, string>): StopDetails {
+function details(t: Record<string, string>, el?: { type: string; id: number }): StopDetails {
   const d: StopDetails = {};
+  if (el) d.osm = `${el.type}/${el.id}`;
+  const phone = t.phone ?? t["contact:phone"];
+  if (phone) d.phone = phone.split(";")[0].trim().slice(0, 30);
+  if (t.wheelchair) d.wheelchair = t.wheelchair;
   if (t.cuisine) d.cuisine = t.cuisine.split(";")[0].replace(/_/g, " ");
   if (t.opening_hours) d.openingHours = t.opening_hours.slice(0, 120);
   const web = t.website ?? t["contact:website"];
@@ -391,7 +395,7 @@ function normalize(elements: OsmElement[]): Poi[] {
         fallback: t.name ? undefined : t.natural === "peak" ? "peak" : "view",
         coord: c,
         sub: t.natural === "peak" ? "peak" : "viewpoint",
-        details: details(t),
+        details: details(t, el),
       });
     } else if (t.amenity === "cafe" || t.amenity === "ice_cream") {
       if (!t.name || !once(`cafe:${t.name.toLowerCase()}:${c[0].toFixed(2)}`)) continue;
@@ -402,7 +406,7 @@ function normalize(elements: OsmElement[]): Poi[] {
         coord: c,
         sub: t.amenity === "ice_cream" ? "ice_cream" : "cafe",
         chain: Boolean(t.brand || t["brand:wikidata"]),
-        details: details(t),
+        details: details(t, el),
       });
     } else if (t.amenity === "restaurant") {
       if (!t.name || !once(`food:${t.name.toLowerCase()}:${c[0].toFixed(2)}`)) continue;
@@ -413,13 +417,13 @@ function normalize(elements: OsmElement[]): Poi[] {
         coord: c,
         sub: "restaurant",
         chain: Boolean(t.brand || t["brand:wikidata"]),
-        details: details(t),
+        details: details(t, el),
       });
     } else if (t.tourism === "picnic_site" || t.natural === "beach" || (t.tourism === "information" && t.information === "visitor_centre")) {
       const sub = t.tourism === "picnic_site" ? "picnic" : t.natural === "beach" ? "beach" : "visitor_centre";
       const key = `nature:${(t.name ?? sub).toLowerCase()}:${c[0].toFixed(3)},${c[1].toFixed(3)}`;
       if (!once(key)) continue;
-      pois.push({ id: `nature-${el.type}-${el.id}`, kind: "nature", name: t.name ?? "", fallback: t.name ? undefined : "nature", coord: c, sub, details: { ...details(t), sub } });
+      pois.push({ id: `nature-${el.type}-${el.id}`, kind: "nature", name: t.name ?? "", fallback: t.name ? undefined : "nature", coord: c, sub, details: { ...details(t, el), sub } });
     } else if (t.historic || t.man_made || t.tourism === "attraction" || t.tourism === "museum") {
       if (!t.name || !once(`sight:${t.name.toLowerCase()}`)) continue;
       const sub = t.historic ?? t.man_made ?? t.tourism;
@@ -429,7 +433,7 @@ function normalize(elements: OsmElement[]): Poi[] {
         name: t.name,
         coord: c,
         sub,
-        details: { ...details(t), sub },
+        details: { ...details(t, el), sub },
       });
     }
   }
