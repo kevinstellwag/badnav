@@ -490,6 +490,36 @@ export default function App() {
     return out;
   }
 
+  // Stops zonder adres: na het plannen alsnog opzoeken (rustig, één voor één).
+  const planId = plan ? `${plan.route.distance}|${plan.stops.map((s) => s.id).join(",")}` : "";
+  useEffect(() => {
+    if (!plan) return;
+    const missing = plan.stops.filter((s) => !s.custom && !s.details?.address).slice(0, 5);
+    if (!missing.length) return;
+    let cancelled = false;
+    (async () => {
+      for (const s of missing) {
+        try {
+          const r = await fetch(`/api/geocode?reverse=1&lat=${s.coord[1]}&lon=${s.coord[0]}&lang=${locale}`);
+          const j = (await r.json()) as { results?: Place[] };
+          const hit = j.results?.[0];
+          if (cancelled || !hit) continue;
+          const address = [hit.label !== s.name ? hit.label : undefined, hit.sub].filter(Boolean).join(", ");
+          if (!address) continue;
+          setPlan((cur) =>
+            cur && cur.route === plan.route
+              ? { ...cur, stops: cur.stops.map((x) => (x.id === s.id ? { ...x, details: { ...x.details, address } } : x)) }
+              : cur,
+          );
+        } catch {}
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planId]);
+
   // Afstand vanaf de start voor elke stop ("na 23 km").
   const stopAlong = useMemo(() => {
     const out = new Map<string, number>();
@@ -735,6 +765,12 @@ export default function App() {
                       <span className="block truncate text-[13px] leading-snug text-ink-500 dark:text-ink-400">
                         {s.custom ? [t.plan.yourStop, s.reason].filter(Boolean).join(" · ") : `${t.kinds[s.kind]}${s.reason ? ` · ${s.reason.split(" · ")[0]}` : ""}`}
                       </span>
+                      {!s.custom && s.details?.address && (
+                        <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-ink-600 dark:text-ink-300">
+                          <MapPin size={12} className="shrink-0 text-ink-400" />
+                          <span className="truncate">{s.details.address}</span>
+                        </span>
+                      )}
                       {/* Waarom deze stop? Altijd zichtbaar bij automatisch gekozen plekken. */}
                       {!s.custom && s.why && (
                         <span className="mt-2 block rounded-xl bg-ink-50 px-3 py-2.5 ring-1 ring-inset ring-ink-100 dark:bg-ink-800/70 dark:ring-ink-700">
