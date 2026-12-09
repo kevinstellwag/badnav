@@ -66,6 +66,7 @@ export interface Messages {
     hours: string;
     why: string;
     wikipedia: string;
+    removeStop: string;
     another: string;
     share: string;
     shareText: (from: string, to: string, story: string, time: string, link: string) => string;
@@ -74,6 +75,21 @@ export interface Messages {
     apple: string;
     count: (kind: StopKind, n: number) => string;
     tweak: string;
+  };
+  place: {
+    close: string;
+    info: string;
+    cuisine: string;
+    terrace: string;
+    wheelchair: Record<"yes" | "limited" | "no", string>;
+    osm: string;
+    like: string;
+    liked: string;
+    likeHint: string;
+    whySight: string;
+    add: string;
+    remove: string;
+    more: string;
   };
   kinds: Record<StopKind, string>;
   mapStyle: {
@@ -89,7 +105,7 @@ export interface Messages {
     exploreEmpty: string;
   };
   fab: { another: string; dark: string; light: string; center: string };
-  toast: { geoUnsupported: string; geoDenied: string; geoFailed: string; wakeLock: string; stopSkipped: string };
+  toast: { geoUnsupported: string; geoDenied: string; geoFailed: string; wakeLock: string; stopSkipped: string; tooMany: string };
   options: {
     title: string;
     sub: string;
@@ -277,6 +293,7 @@ const nl: Messages = {
     hours: "Openingstijden",
     why: "Waarom deze stop?",
     wikipedia: "Wikipedia",
+    removeStop: "Stop uit de route halen",
     another: "Andere route",
     share: "Route delen",
     shareText: (from, to, story, time, link) => `Mooie route van ${from} naar ${to} (${time}). ${story} Bekijk de route: ${link}`,
@@ -299,6 +316,21 @@ const nl: Messages = {
       return `${n} ${w[kind][n === 1 ? 0 : 1]}`;
     },
     tweak: "Route aanpassen",
+  },
+  place: {
+    close: "Sluiten",
+    info: "Informatie",
+    cuisine: "Keuken",
+    terrace: "Terras",
+    wheelchair: { yes: "Rolstoeltoegankelijk", limited: "Deels rolstoeltoegankelijk", no: "Niet rolstoeltoegankelijk" },
+    osm: "Bekijk op OpenStreetMap",
+    like: "Duimpje geven",
+    liked: "Je vindt dit een leuke plek",
+    likeHint: "Je duimpjes worden alleen op dit toestel bewaard.",
+    whySight: "Waarom de moeite waard?",
+    add: "Als stop toevoegen",
+    remove: "Uit de route halen",
+    more: "Info",
   },
   kinds: {
     custom: "Tussenstop",
@@ -338,6 +370,7 @@ const nl: Messages = {
     geoFailed: "Je locatie is nu niet te bepalen. Probeer het buiten nog eens.",
     wakeLock: "Je scherm kan uitgaan tijdens het rijden. Zet automatisch vergrendelen even uit.",
     stopSkipped: "Stop overgeslagen. De route is aangepast.",
+    tooMany: "Je hebt al het maximale aantal tussenstops.",
   },
   options: {
     title: "Instellingen",
@@ -520,6 +553,7 @@ const en: Messages = {
     hours: "Opening hours",
     why: "Why this stop?",
     wikipedia: "Wikipedia",
+    removeStop: "Remove stop from route",
     another: "Another route",
     share: "Share route",
     shareText: (from, to, story, time, link) => `A beautiful route from ${from} to ${to} (${time}). ${story} See the route: ${link}`,
@@ -542,6 +576,21 @@ const en: Messages = {
       return `${n} ${w[kind][n === 1 ? 0 : 1]}`;
     },
     tweak: "Adjust route",
+  },
+  place: {
+    close: "Close",
+    info: "Information",
+    cuisine: "Cuisine",
+    terrace: "Terrace",
+    wheelchair: { yes: "Wheelchair accessible", limited: "Partly wheelchair accessible", no: "Not wheelchair accessible" },
+    osm: "View on OpenStreetMap",
+    like: "Give a thumbs up",
+    liked: "You like this place",
+    likeHint: "Your thumbs-ups are saved on this device only.",
+    whySight: "Why it’s worth a look",
+    add: "Add as stop",
+    remove: "Remove from route",
+    more: "Info",
   },
   kinds: {
     custom: "Stop",
@@ -581,6 +630,7 @@ const en: Messages = {
     geoFailed: "Your location can't be found right now. Try again outdoors.",
     wakeLock: "Your screen may turn off while driving. Consider disabling auto-lock.",
     stopSkipped: "Stop skipped. Your route has been updated.",
+    tooMany: "You already have the maximum number of stops.",
   },
   options: {
     title: "Settings",

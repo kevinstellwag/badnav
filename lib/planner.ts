@@ -531,7 +531,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     const n = nearestOnLine(rLine, rAcc, c.stop.coord);
     if (n.distance > (c.poi.kind === "view" || c.poi.kind === "sight" ? 250 : 120)) continue;
     if (sights.some((s) => haversine(s.coord, c.stop.coord) < 400)) continue;
-    sights.push({ id: c.stop.id, kind: c.poi.kind, name: c.stop.name, coord: c.stop.coord, along: n.along });
+    sights.push({ id: c.stop.id, kind: c.poi.kind, name: c.stop.name, coord: c.stop.coord, along: n.along, details: c.stop.details, why: c.stop.why, facts: c.stop.facts });
     if (sights.length >= 10) break;
   }
   sights.sort((a, b) => a.along - b.along);

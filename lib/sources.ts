@@ -53,6 +53,9 @@ export function addressLine(a: Record<string, string | undefined>): string | und
 
 function detailsFromTags(t: Record<string, string> = {}): StopDetails {
   const d: StopDetails = {};
+  const phone = t.phone ?? t["contact:phone"];
+  if (phone) d.phone = phone.split(";")[0].trim().slice(0, 30);
+  if (t.wheelchair) d.wheelchair = t.wheelchair;
   if (t.cuisine) d.cuisine = t.cuisine.split(";")[0].replace(/_/g, " ");
   if (t.opening_hours) d.openingHours = t.opening_hours.slice(0, 120);
   const web = t.website ?? t["contact:website"] ?? t.url;
@@ -164,7 +167,12 @@ export async function nominatimPlaces(line: LngLat[], kinds: Kind[], lang: strin
           coord: [Number(h.lon), Number(h.lat)],
           sub: k.sub,
           chain: Boolean(tags.brand || tags["brand:wikidata"]),
-          details: { ...detailsFromTags(tags), address: addressLine(h.address ?? {}), sub: k.kind === "sight" ? k.sub : undefined },
+          details: {
+            ...detailsFromTags(tags),
+            address: addressLine(h.address ?? {}),
+            osm: `${h.osm_type}/${h.osm_id}`,
+            sub: k.kind === "sight" ? k.sub : undefined,
+          },
         });
       }
     } catch {
@@ -267,6 +275,7 @@ export async function geoapifyPlaces(line: LngLat[], kinds: Kind[], radius: numb
       if (seen.has(id)) continue;
       seen.add(id);
       const raw = Object.fromEntries(Object.entries(p.datasource?.raw ?? {}).map(([a, b]) => [a, String(b)]));
+      const osmType = { n: "node", w: "way", r: "relation" }[String(raw.osm_type ?? "")] ?? undefined;
       const tags: Record<string, string> = { ...raw, ...(p.website ? { website: p.website } : {}), ...(p.opening_hours ? { opening_hours: p.opening_hours } : {}) };
       const address =
         p.street ? addressLine({ road: p.street, house_number: p.housenumber, city: p.city }) : p.address_line2 ?? p.formatted;
@@ -279,7 +288,7 @@ export async function geoapifyPlaces(line: LngLat[], kinds: Kind[], radius: numb
         coord: [p.lon, p.lat],
         sub: k.sub,
         chain: Boolean(tags.brand || tags["brand:wikidata"]),
-        details: { ...detailsFromTags(tags), address, sub: k.kind === "sight" ? k.sub : undefined },
+        details: { ...detailsFromTags(tags), address, osm: osmType && raw.osm_id ? `${osmType}/${raw.osm_id}` : undefined, sub: k.kind === "sight" ? k.sub : undefined },
       });
     }
   }

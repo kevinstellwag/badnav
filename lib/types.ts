@@ -69,6 +69,11 @@ export interface Stop {
 export interface StopDetails {
   /** "Dijkweg 12, Schoonhoven" */
   address?: string;
+  /** OpenStreetMap-object, bijv. "node/123456" (voor de link naar osm.org). */
+  osm?: string;
+  phone?: string;
+  /** "yes" | "limited" | "no" */
+  wheelchair?: string;
   /** "Italiaans", "Pannenkoeken" … (OSM cuisine, ruw) */
   cuisine?: string;
   openingHours?: string;
@@ -204,6 +209,9 @@ export interface Sight {
   kind: PoiKind;
   name: string;
   coord: LngLat;
+  details?: StopDetails;
+  why?: string;
+  facts?: string[];
   /** Meters vanaf de start langs de route. */
   along: number;
 }
