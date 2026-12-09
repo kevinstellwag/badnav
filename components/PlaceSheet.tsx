@@ -20,6 +20,8 @@ export interface PlaceInfo {
   /** "stop": staat in de route; "sight": onderweg, nog geen stop. */
   role: "stop" | "sight";
   custom?: boolean;
+  arrival?: number;
+  open?: { status: "open" | "closing" | "closed" | "unknown"; closesIn?: number; opensAt?: string };
 }
 
 interface Props {
@@ -97,7 +99,29 @@ function Body({
 
   const rows: React.ReactNode[] = [];
   if (d.address) rows.push(<div key="a" className={infoRow}><MapPin size={17} className={icon} /><span>{d.address}</span></div>);
-  if (d.openingHours) rows.push(<div key="h" className={infoRow}><Clock size={17} className={icon} /><span>{formatHours(d.openingHours, locale as "nl" | "en")}</span></div>);
+  if (d.openingHours || place.arrival)
+    rows.push(
+      <div key="h" className={infoRow}>
+        <Clock size={17} className={icon} />
+        <span>
+          {place.arrival && (
+            <span className="block font-semibold text-ink-800 dark:text-ink-100">
+              {t.plan.arrive(new Date(place.arrival).toLocaleTimeString(locale === "nl" ? "nl-NL" : "en-GB", { hour: "2-digit", minute: "2-digit" }))}
+              {place.open && place.open.status !== "unknown" && (
+                <span className={`ml-2 font-medium ${place.open.status === "open" ? "text-accent dark:text-accent-bright" : place.open.status === "closing" ? "text-[#b07400]" : "text-danger"}`}>
+                  {place.open.status === "open"
+                    ? t.plan.openAtArrival
+                    : place.open.status === "closing"
+                      ? t.plan.closingAtArrival(place.open.closesIn ?? 30)
+                      : t.plan.closedAtArrival(place.open.opensAt)}
+                </span>
+              )}
+            </span>
+          )}
+          {d.openingHours && <span className="block">{formatHours(d.openingHours, locale as "nl" | "en")}</span>}
+        </span>
+      </div>,
+    );
   if (cuisine) rows.push(<div key="c" className={infoRow}><Utensils size={17} className={icon} /><span><span className="text-ink-500 dark:text-ink-400">{t.place.cuisine}: </span>{cuisine}</span></div>);
   if (d.terrace) rows.push(<div key="t" className={infoRow}><Umbrella size={17} className={icon} /><span>{t.place.terrace}</span></div>);
   if (wheel) rows.push(<div key="w" className={infoRow}><Accessibility size={17} className={icon} /><span>{wheel}</span></div>);

@@ -183,7 +183,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     const onRoute = n
       ? hitSegments(n.route, n.trafficHits ?? [])
       : p?.traffic
-        ? [...hitSegments(p.route, p.traffic.via).map((x) => ({ ...x, main: true })), ...hitSegments(p.fastest, p.traffic.fastest).map((x) => ({ ...x, main: false }))]
+        ? [...hitSegments(p.route, p.traffic.via).map((x) => ({ ...x, main: true })), ...(p.loop ? [] : hitSegments(p.fastest, p.traffic.fastest).map((x) => ({ ...x, main: false })))]
         : [];
     (map!.getSource("traffic-route") as GeoJSONSource | undefined)?.setData({
       type: "FeatureCollection",
@@ -222,7 +222,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       return;
     }
     const rc = routeColors(mapThemeRef.current, themeRef.current === "dark");
-    fastest?.setData(p && p.route !== p.fastest ? { type: "Feature", properties: {}, geometry: p.fastest.geometry } : EMPTY);
+    fastest?.setData(p && !p.loop && p.route !== p.fastest ? { type: "Feature", properties: {}, geometry: p.fastest.geometry } : EMPTY);
     worst?.setData(p ? { type: "Feature", properties: {}, geometry: p.route.geometry } : EMPTY);
     syncTraffic();
     // Mooie stukken (langs water en groen) krijgen een groene gloed onder de route.

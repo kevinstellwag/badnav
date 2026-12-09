@@ -3,6 +3,8 @@
 import dynamic from "next/dynamic";
 import {
   ThumbsUp,
+  Clock,
+  Repeat,
   ChevronRight,
   Crosshair,
   ExternalLink,
@@ -36,6 +38,7 @@ import { appleMapsUrl, googleMapsUrl, stopsToWaypoints } from "@/lib/deeplinks";
 import { exploredKm, onExploredChange, recordPosition } from "@/lib/explore";
 import { atDistance, cumulative, nearestOnLine } from "@/lib/geo";
 import { highlightsOf } from "@/lib/highlights";
+import { DWELL_MIN } from "@/lib/hours";
 import { useI18n } from "@/lib/i18n";
 import { KIND_COLOR } from "@/lib/kinds";
 import { MAP_THEMES, type MapTheme } from "@/lib/mapstyle";
@@ -100,6 +103,10 @@ export default function App() {
   const [exploreEmpty, setExploreEmpty] = useState(false);
   const [slots, setSlots] = useState<Slot[]>(() => [newSlot(), newSlot()]);
   const [style, setStyle] = useState<RouteStyle>("highlights");
+  /** Rondrit: duur in minuten (null = gewoon naar een bestemming). */
+  const [loop, setLoop] = useState<number | null>(null);
+  /** Vertrektijd "HH:MM" (null = nu). */
+  const [departTime, setDepartTime] = useState<string | null>(null);
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const [simulate, setSimulate] = useState(false);
@@ -126,13 +133,24 @@ export default function App() {
   const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
 
   const start = slots[0].place;
-  const end = slots[slots.length - 1].place;
+  // Bij een rondrit is de bestemming je vertrekpunt.
+  const end = loop != null ? start : slots[slots.length - 1].place;
   // Jouw eigen tussenstops (de stops die ViaVia zelf koos, staan er wel tussen maar tellen hier niet).
   const via = useMemo(
     () => slots.slice(1, -1).filter((s) => !s.auto).map((s) => s.place).filter((p): p is Place => Boolean(p)),
     [slots],
   );
   const ready = Boolean(start && end);
+
+  /** Vertrektijd als moment: vandaag om die tijd, of morgen als die tijd al voorbij is. */
+  const departAtFor = (hhmm: string | null) => {
+    if (!hhmm) return Date.now();
+    const [h, m] = hhmm.split(":").map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() < Date.now() - 5 * 60 * 1000) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  };
 
   const flash = useCallback((msg: string) => {
     setToast(msg);
@@ -162,8 +180,10 @@ export default function App() {
     // Gedeelde route geopend? (?from=lat,lng&fl=naam&to=lat,lng&tl=naam&v=lat,lng~naam|…&s=stijl&c=cat,cat)
     const q = new URLSearchParams(window.location.search);
     const from = parseLatLng(q.get("from"));
-    const to = parseLatLng(q.get("to"));
+    const loopQ = Number(q.get("loop"));
+    const to = parseLatLng(q.get("to")) ?? (loopQ > 0 ? from : null);
     if (from && to) {
+      if (loopQ > 0) setLoop(Math.min(240, Math.max(20, Math.round(loopQ))));
       const vias = (q.get("v") ?? "")
         .split("|")
         .filter(Boolean)
@@ -174,7 +194,8 @@ export default function App() {
         })
         .filter((x): x is Slot => Boolean(x))
         .slice(0, 5);
-      setSlots([newSlot({ label: q.get("fl") || "Start", coord: from }), ...vias, newSlot({ label: q.get("tl") || "?", coord: to })]);
+      // Rondrit: de bestemming blijft leeg (je komt terug bij je vertrekpunt).
+      setSlots([newSlot({ label: q.get("fl") || "Start", coord: from }), ...vias, loopQ > 0 && !q.get("to") ? newSlot() : newSlot({ label: q.get("tl") || "?", coord: to })]);
       const ss = q.get("s") as RouteStyle | null;
       if (ss && ROUTE_STYLES.includes(ss)) setStyle(ss);
       const sc = q.get("c");
@@ -296,6 +317,8 @@ export default function App() {
           avoidIds: opts.another && plan ? new Set(plan.stops.map((s) => s.id)) : undefined,
           removedIds: opts.removed ?? removed,
           keepIds: opts.keep,
+          departAt: departAtFor(departTime),
+          loop: loop != null ? { minutes: loop } : undefined,
           signal: ctrl.signal,
           onStage: setStage,
         });
@@ -308,14 +331,15 @@ export default function App() {
         setStatus("error");
       }
     },
-    [start, end, via, style, categories, prefs, locale, plan, removed],
+    [start, end, via, style, categories, prefs, locale, plan, removed, loop, departTime],
   );
 
   // Andere punten gekozen: was er al een route, dan meteen opnieuw; anders terug naar begin.
-  const pointsKey = slots
-    .filter((s) => !s.auto)
-    .map((s) => (s.place ? fmtLatLng(s.place.coord) : "-"))
-    .join(";");
+  const pointsKey =
+    (loop != null ? slots.slice(0, -1) : slots)
+      .filter((s) => !s.auto)
+      .map((s) => (s.place ? fmtLatLng(s.place.coord) : "-"))
+      .join(";") + (loop != null ? `|loop${loop}` : "");
   const endsKey = `${start ? fmtLatLng(start.coord) : "-"}>${end ? fmtLatLng(end.coord) : "-"}`;
   const lastPoints = useRef(pointsKey);
   const lastEnds = useRef(endsKey);
@@ -353,7 +377,7 @@ export default function App() {
 
   // Instellingen veranderd terwijl er een route staat? Opnieuw rekenen (met een korte pauze,
   // zodat een paar snelle klikken niet elk een eigen verzoek worden).
-  const settingsKey = `${style}|${categories.join(",")}|${locale}|${JSON.stringify(prefs)}`;
+  const settingsKey = `${style}|${categories.join(",")}|${locale}|${JSON.stringify(prefs)}|${departTime ?? "now"}`;
   const lastKey = useRef(settingsKey);
   useEffect(() => {
     if (lastKey.current === settingsKey || optionsOpen || nav.active) return;
@@ -400,7 +424,7 @@ export default function App() {
       const s = plan?.stops.find((x) => x.id === id);
       if (!s) return;
       mapRef.current?.flyTo(s.coord, 14.5);
-      setPlace({ id: s.id, kind: s.kind, name: s.name, coord: s.coord, details: s.details, why: s.why, facts: s.facts, role: "stop", custom: s.custom });
+      setPlace({ id: s.id, kind: s.kind, name: s.name, coord: s.coord, details: s.details, why: s.why, facts: s.facts, role: "stop", custom: s.custom, arrival: s.arrival, open: s.open });
     },
     [plan],
   );
@@ -489,7 +513,10 @@ export default function App() {
   /* ---------------------------------------------------------------- Links */
   const links = useMemo(() => {
     if (!plan) return null;
-    const wps = stopsToWaypoints(plan.stops);
+    // Rondrit: ook de punten van de lus meesturen, anders rekent Google/Apple een rit van 0 km.
+    const wps = plan.loop
+      ? plan.waypoints.filter((w) => !w.secondary && (w.stopId.startsWith("loop-") || plan.stops.some((st) => st.id === w.stopId))).map((w) => w.coord)
+      : stopsToWaypoints(plan.stops);
     return {
       google: googleMapsUrl(plan.start.coord, plan.end.coord, wps),
       apple: appleMapsUrl(plan.start.coord, plan.end.coord, wps, { motorways: prefs.avoidMotorways, tolls: prefs.avoidTolls }),
@@ -506,6 +533,11 @@ export default function App() {
       c: p.categories.join(","),
     });
     if (p.via.length) q.set("v", p.via.map((v) => `${fmtLatLng(v.coord)}~${v.label}`).join("|"));
+    if (p.loop) {
+      q.delete("to");
+      q.delete("tl");
+      q.set("loop", String(p.loop));
+    }
     return `${window.location.origin}/?${q.toString()}`;
   }, []);
 
@@ -575,8 +607,14 @@ export default function App() {
     const fastT = p.fastest.duration + (p.traffic?.fastestDelay ?? 0);
     return { viaT, fastT, extra: viaT - fastT };
   };
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString(locale === "nl" ? "nl-NL" : "en-GB", { hour: "2-digit", minute: "2-digit" });
   function compareText(p: Plan) {
-    const { extra } = totals(p);
+    const { extra, viaT } = totals(p);
+    if (p.loop) {
+      // Terug rond: vertrek + rijtijd + tijd bij de stops.
+      const dwell = p.stops.reduce((n, st) => n + (DWELL_MIN[st.kind] ?? 10), 0) * 60;
+      return t.plan.loopBack(clock(p.departAt + (viaT + dwell) * 1000));
+    }
     if (extra < -60) return t.plan.faster(dur(-extra));
     if (extra < 60) return t.plan.same;
     return t.plan.slower(dur(extra));
@@ -641,7 +679,7 @@ export default function App() {
       routeTime: plan ? dur(plan.route.duration + (tr?.viaDelay ?? 0)) : "",
       // Alleen tonen als de snelste route echt een andere weg is.
       fastest:
-        plan && !jamOnFastest && (Math.abs(plan.route.distance - plan.fastest.distance) > 150 || Math.abs(plan.route.duration - plan.fastest.duration) > 45)
+        plan && !plan.loop && !jamOnFastest && (Math.abs(plan.route.distance - plan.fastest.distance) > 150 || Math.abs(plan.route.duration - plan.fastest.duration) > 45)
           ? dur(plan.fastest.duration)
           : "",
       kinds: t.kinds,
@@ -676,6 +714,33 @@ export default function App() {
       <section>
         <p className={sectionLabel}>{t.plan.categories}</p>
         <CategoryChips value={categories} onChange={setCategories} disabled={style === "scenic"} />
+      </section>
+      <section>
+        <p className={sectionLabel}>{t.plan.depart}</p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDepartTime(null)}
+            aria-pressed={departTime == null}
+            className={`h-10 rounded-full px-4 text-[14px] font-semibold transition active:scale-[0.97] ${
+              departTime == null ? "bg-ink-900 text-white dark:bg-white dark:text-ink-900" : "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200"
+            }`}
+          >
+            {t.plan.departNow}
+          </button>
+          <input
+            type="time"
+            value={departTime ?? ""}
+            onChange={(e) => setDepartTime(e.target.value || null)}
+            aria-label={t.plan.depart}
+            className={`tnum h-10 rounded-full px-4 text-[14px] font-semibold outline-none ring-1 ring-inset transition focus:ring-2 focus:ring-accent ${
+              departTime != null
+                ? "bg-ink-900 text-white ring-transparent dark:bg-white dark:text-ink-900"
+                : "bg-ink-50 text-ink-700 ring-ink-200 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700"
+            }`}
+          />
+        </div>
+        <p className="mt-1.5 text-[12px] text-ink-500 dark:text-ink-400">{t.plan.departHint}</p>
       </section>
       <button
         type="button"
@@ -729,7 +794,7 @@ export default function App() {
   } else if (status === "done" && plan) {
     const tr = plan.traffic;
     const { viaT, extra } = totals(plan);
-    const jamFast = tr ? mainHit(tr.fastest.filter((h) => h.kind !== "roadworks" || h.delay > 0)) : null;
+    const jamFast = tr && !plan.loop ? mainHit(tr.fastest.filter((h) => h.kind !== "roadworks" || h.delay > 0)) : null;
     const jamVia = tr ? mainHit(tr.via.filter((h) => h.kind !== "roadworks" || h.delay > 0)) : null;
     const hitText = (h: NonNullable<typeof jamFast>) => `${t.traffic.what(h.kind, h.road)}${h.delay >= 60 ? ` · +${dur(h.delay)}` : ""}`;
     const chips = chipTexts(plan);
@@ -809,7 +874,8 @@ export default function App() {
             {sharing ? <Loader2 size={19} className="animate-spin" /> : <Share2 size={19} />}
           </button>
         </div>
-        {/* De snelste route: altijd beschikbaar als vergelijking en om te volgen. */}
+        {/* De snelste route: altijd beschikbaar als vergelijking en om te volgen (niet bij een rondrit). */}
+        {!plan.loop && (
         <button
           type="button"
           onClick={() => {
@@ -824,6 +890,7 @@ export default function App() {
           </span>
           <ChevronRight size={17} className="text-ink-400" />
         </button>
+        )}
       </div>
     );
 
@@ -866,7 +933,10 @@ export default function App() {
                           {liked(placeKey(s.name, s.coord)) && <ThumbsUp size={13} className="shrink-0 fill-accent text-accent" aria-label={t.place.liked} />}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          <span className="tnum text-[12px] text-ink-400">{t.plan.at(dist(along))}</span>
+                          <span className="tnum text-right text-[12px] leading-tight text-ink-400">
+                            {s.arrival ? <span className="block font-semibold text-ink-600 dark:text-ink-300">{t.plan.arrive(clock(s.arrival))}</span> : null}
+                            {t.plan.at(dist(along))}
+                          </span>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -890,6 +960,7 @@ export default function App() {
                           <span className="truncate">{s.details.address}</span>
                         </span>
                       )}
+                      {s.open && s.open.status !== "unknown" && <OpenBadge open={s.open} />}
                       {/* Waarom deze stop? Altijd zichtbaar bij automatisch gekozen plekken. */}
                       {!s.custom && s.why && (
                         <span className="mt-2 block rounded-xl bg-ink-50 px-3 py-2.5 ring-1 ring-inset ring-ink-100 dark:bg-ink-800/70 dark:ring-ink-700">
@@ -916,7 +987,11 @@ export default function App() {
                 </li>
               );
             })}
-            <TimelineEnd icon={<MapPin size={18} strokeWidth={2.4} className="text-danger" />} title={plan.end.label} sub={t.plan.destination} />
+            {plan.loop ? (
+              <TimelineEnd icon={<Repeat size={17} strokeWidth={2.4} className="text-accent dark:text-accent-bright" />} title={t.plan.loopEnd} sub={plan.start.label} />
+            ) : (
+              <TimelineEnd icon={<MapPin size={18} strokeWidth={2.4} className="text-danger" />} title={plan.end.label} sub={t.plan.destination} />
+            )}
           </ol>
         </section>
 
@@ -999,7 +1074,7 @@ export default function App() {
   } else {
     header = (
       <div className="pb-4">
-        <p className="text-[19px] font-semibold tracking-tight">{ready ? t.plan.readyTitle(end!.label) : t.plan.idleTitle}</p>
+        <p className="text-[19px] font-semibold tracking-tight">{ready ? (loop != null ? t.plan.loopTitle(start!.label) : t.plan.readyTitle(end!.label)) : t.plan.idleTitle}</p>
         <p className="mt-1 text-[13.5px] leading-snug text-ink-500 dark:text-ink-400">
           {ready ? `${t.plan.styles[style].label} · ${start!.label}${via.length ? ` · ${t.plan.count("custom", via.length)}` : ""}` : t.plan.idleSub}
         </p>
@@ -1030,7 +1105,7 @@ export default function App() {
         plan={plan}
         points={slots.map((s) => s.place?.coord).filter((c): c is LngLat => Boolean(c))}
         start={start?.coord}
-        end={end?.coord}
+        end={loop != null ? undefined : end?.coord}
         userLocation={userLocation}
         selectedId={selected}
         onSelectStop={selectStop}
@@ -1090,6 +1165,8 @@ export default function App() {
             onHeight={setPanelBottom}
             onToast={flash}
             onRemoveAuto={skipStop}
+            loop={loop}
+            onLoop={setLoop}
           />
 
           <div
@@ -1209,6 +1286,24 @@ function RouteStrip({ route, hits, stops }: { route: Plan["route"]; hits: NonNul
       <div className="absolute left-0 top-0 h-3 w-3 -translate-x-1/2 rounded-full border-[2.5px] border-ink-600 bg-white dark:bg-ink-850" />
       <div className="absolute right-0 top-0 h-3 w-3 translate-x-1/2 rounded-full bg-danger ring-2 ring-white dark:ring-ink-850" />
     </div>
+  );
+}
+
+/** Open of dicht bij aankomst, als klein label. */
+function OpenBadge({ open }: { open: NonNullable<Plan["stops"][number]["open"]> }) {
+  const { t } = useI18n();
+  const style =
+    open.status === "open"
+      ? "bg-accent-soft text-accent-strong dark:bg-accent/20 dark:text-accent-bright"
+      : open.status === "closing"
+        ? "bg-[#fff4d6] text-[#8a5a00] dark:bg-[#4a3a10] dark:text-[#ffd57a]"
+        : "bg-danger/10 text-danger";
+  const text =
+    open.status === "open" ? t.plan.openAtArrival : open.status === "closing" ? t.plan.closingAtArrival(open.closesIn ?? 30) : t.plan.closedAtArrival(open.opensAt);
+  return (
+    <span className={`mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${style}`}>
+      <Clock size={11} strokeWidth={2.6} /> {text}
+    </span>
   );
 }
 

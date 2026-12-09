@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownUp, GripVertical, LocateFixed, Loader2, MapPin, Plus, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownUp, GripVertical, LocateFixed, Loader2, MapPin, Plus, Repeat, SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import type { LngLat, Place, StopKind } from "@/lib/types";
@@ -15,6 +15,8 @@ export interface Slot {
 }
 
 export const MAX_VIA = 5;
+/** Keuzes voor de duur van een rondrit (minuten). */
+export const LOOP_MINUTES = [30, 60, 90, 120, 180] as const;
 const ROW_H = 46;
 
 interface Props {
@@ -29,6 +31,9 @@ interface Props {
   onToast: (msg: string) => void;
   /** Een door ViaVia gekozen stop weghalen (de route wordt opnieuw gepland). */
   onRemoveAuto: (stopId: string) => void;
+  /** Rondrit: gewenste duur in minuten, of null voor een gewone rit naar een bestemming. */
+  loop: number | null;
+  onLoop: (minutes: number | null) => void;
 }
 
 function useDebounced<T>(value: T, ms: number) {
@@ -48,7 +53,7 @@ function pinEnds(slots: Slot[]): Slot[] {
   return slots.map((s, i) => (i === 0 || i === slots.length - 1) && s.auto ? { ...s, auto: undefined } : s);
 }
 
-export default function SearchPanel({ slots, onChange, onLocate, locating, onOpenOptions, activeFilters, bias, onHeight, onToast, onRemoveAuto }: Props) {
+export default function SearchPanel({ slots, onChange, onLocate, locating, onOpenOptions, activeFilters, bias, onHeight, onToast, onRemoveAuto, loop, onLoop }: Props) {
   const { t, locale } = useI18n();
   const [active, setActive] = useState<string | null>(null);
   const [text, setText] = useState<Record<string, string>>({});
@@ -137,7 +142,8 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
     setText((cur) => ({ ...cur, [active]: p.label }));
     setResults([]);
     // Volgende lege regel meteen klaarzetten.
-    const next = updated.find((s) => !s.place && s.id !== active);
+    // Bij een rondrit is de bestemming verborgen (= vertrekpunt): die niet invullen.
+    const next = updated.find((s, i) => !s.place && s.id !== active && !(loop != null && i === updated.length - 1));
     setActive(next?.id ?? null);
     if (next) requestAnimationFrame(() => inputs.current[next.id]?.focus());
     else (document.activeElement as HTMLElement | null)?.blur();
@@ -204,7 +210,19 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
     if (moved) onChange(slotsRef.current.map((s) => (s.auto ? { ...s, auto: undefined } : s)));
   }, [drag, onChange]);
 
-  const canReorder = slots.length > 2;
+  const canReorder = slots.length > (loop != null ? 3 : 2);
+  const durLabel = (m: number) =>
+    m < 60 ? `${m} min` : `${m % 60 ? `${Math.floor(m / 60)}½` : m / 60} ${locale === "nl" ? "u" : "h"}`;
+
+  // Rondrit: de laatste regel wordt "terug naar je vertrekpunt".
+  const loopRow = () => (
+    <div className="relative flex items-center gap-3 pl-4 pr-3" style={{ height: ROW_H }}>
+      <span className="relative z-[1] grid w-3.5 shrink-0 place-items-center bg-white dark:bg-ink-850" aria-hidden>
+        <Repeat size={15} strokeWidth={2.6} className="text-accent dark:text-accent-bright" />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-ink-700 dark:text-ink-200">{t.search.loopBack}</span>
+    </div>
+  );
 
   const row = (slot: Slot, i: number) => {
     const isStart = i === 0;
@@ -320,7 +338,7 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
             {slots.map((s, i) => (
               <div key={s.id}>
                 {i > 0 && <div className="ml-[46px] mr-3 h-px bg-ink-100 dark:bg-ink-800" />}
-                {row(s, i)}
+                {loop != null && i === slots.length - 1 ? loopRow() : row(s, i)}
               </div>
             ))}
           </div>
@@ -346,7 +364,19 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
           >
             <Plus size={15} strokeWidth={2.6} /> {t.search.addStop}
           </button>
-          {slots.length === 2 && slots.some((s) => s.place) && (
+          <button
+            type="button"
+            onClick={() => onLoop(loop != null ? null : 60)}
+            aria-pressed={loop != null}
+            className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-semibold transition active:scale-[0.97] ${
+              loop != null
+                ? "bg-accent text-white"
+                : "text-ink-600 hover:bg-ink-100 dark:text-ink-300 dark:hover:bg-ink-800"
+            }`}
+          >
+            <Repeat size={14} strokeWidth={2.4} /> {t.search.loop}
+          </button>
+          {loop == null && slots.length === 2 && slots.some((s) => s.place) && (
             <button
               type="button"
               onClick={swap}
@@ -356,6 +386,29 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
             </button>
           )}
         </div>
+        {loop != null && (
+          <div className="border-t border-ink-100 px-3 pb-2.5 pt-2 dark:border-ink-800">
+            <p className="mb-1.5 text-[12px] font-medium text-ink-500 dark:text-ink-400">{t.search.loopDuration}</p>
+            <div className="flex gap-1.5" role="radiogroup" aria-label={t.search.loopDuration}>
+              {LOOP_MINUTES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={loop === m}
+                  onClick={() => onLoop(m)}
+                  className={`tnum h-8 flex-1 rounded-full text-[13px] font-semibold transition active:scale-[0.96] ${
+                    loop === m
+                      ? "bg-ink-900 text-white dark:bg-white dark:text-ink-900"
+                      : "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200"
+                  }`}
+                >
+                  {durLabel(m)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {showResults && (
