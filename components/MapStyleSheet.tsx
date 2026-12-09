@@ -4,7 +4,7 @@ import { Check, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { clearExplored, exploredKm, onExploredChange } from "@/lib/explore";
 import { useI18n } from "@/lib/i18n";
-import { MAP_THEMES, paletteFor, routeColors, type MapTheme } from "@/lib/mapstyle";
+import { DRIVE_THEMES, isDriveTheme, MAP_THEMES, paletteFor, routeColors, type MapTheme } from "@/lib/mapstyle";
 import { THEME_VEHICLE, VEHICLES, vehicleSvg, type VehicleId } from "@/lib/vehicles";
 import { CARS, carSideSvg, type CarId } from "@/lib/cars";
 
@@ -32,6 +32,9 @@ function Preview({ theme, dark }: { theme: MapTheme; dark: boolean }) {
       : theme === "lego"
         ? // Noppen: glans, bovenvlak, zijkant en schaduw, net als de echte kaart.
           `radial-gradient(circle at 42% 38%, #a6e08a 0 0.8px, #4b9f4a 1.6px 3.1px, #2f6e2e 3.5px 3.9px, rgba(0,0,0,.18) 4.3px, transparent 4.8px) 0 0/12px 12px, ${p.background}`
+        : theme === "clean3d"
+          ? // Lichte lucht boven een lichte, effen wereld.
+            `linear-gradient(180deg, #9cc8ee 0%, #eef4fa 38%, #e9e7e2 39%, #dedbd4 100%)`
         : theme === "drive"
           ? // Avondlucht boven zanderige grond.
             `linear-gradient(180deg, #d7894a 0%, #f6c07a 38%, #a58d62 39%, #8f7852 100%)`
@@ -129,38 +132,51 @@ export default function MapStyleSheet({ open, dark, mapTheme, onMapTheme, vehicl
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5" style={{ paddingBottom: "calc(var(--sab) + 20px)" }}>
-          <div role="radiogroup" aria-label={t.mapStyle.title} className="mt-3 grid grid-cols-2 gap-2.5">
-            {MAP_THEMES.map((th) => {
+          {/* Twee groepen: gewone kaarten, en 3D rijden (derde persoon, achter je auto). */}
+          {([
+            { key: "map", title: t.mapStyle.groupMap, sub: "", themes: MAP_THEMES.filter((x) => !isDriveTheme(x)) },
+            { key: "drive", title: t.mapStyle.groupDrive, sub: t.mapStyle.groupDriveSub, themes: DRIVE_THEMES },
+          ] as const).map((g) => (
+            <section key={g.key}>
+              <p className={`${heading} flex items-center gap-1.5`}>
+                {g.key === "drive" && <span className="rounded bg-ink-900 px-1.5 py-px text-[10px] font-bold text-white dark:bg-white dark:text-ink-900">3D</span>}
+                {g.title}
+              </p>
+              {g.sub && <p className="-mt-0.5 mb-2 text-[12px] text-ink-500 dark:text-ink-400">{g.sub}</p>}
+              <div role="radiogroup" aria-label={g.title} className="grid grid-cols-2 gap-2.5">
+                {g.themes.map((th) => {
               const active = th === mapTheme;
-              return (
-                <button
-                  key={th}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onMapTheme(th)}
-                  className={`relative rounded-2xl p-1.5 text-left transition active:scale-[0.98] ${
-                    active ? "bg-accent-soft ring-2 ring-accent dark:bg-accent/15" : "bg-white ring-1 ring-ink-200 dark:bg-ink-800 dark:ring-ink-700"
-                  }`}
-                >
-                  <Preview theme={th} dark={dark} />
-                  <span className="block px-1.5 pb-1 pt-2">
-                    <span className={`block text-[14px] font-semibold leading-tight ${active ? "text-accent-strong dark:text-accent-bright" : ""}`}>
-                      {t.mapStyle.themes[th].label}
-                    </span>
-                    <span className={`block text-[11px] ${active ? "text-ink-600 dark:text-ink-300" : "text-ink-500 dark:text-ink-400"}`}>
-                      {th === "explore" && km > 0 ? t.mapStyle.exploreKm(kmText) : t.mapStyle.themes[th].sub}
-                    </span>
-                  </span>
-                  {active && (
-                    <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-accent text-white">
-                      <Check size={14} strokeWidth={3} />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                  return (
+                    <button
+                      key={th}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onMapTheme(th)}
+                      className={`relative rounded-2xl p-1.5 text-left transition active:scale-[0.98] ${
+                        active ? "bg-accent-soft ring-2 ring-accent dark:bg-accent/15" : "bg-white ring-1 ring-ink-200 dark:bg-ink-800 dark:ring-ink-700"
+                      }`}
+                    >
+                      <Preview theme={th} dark={dark} />
+                      <span className="block px-1.5 pb-1 pt-2">
+                        <span className={`block text-[14px] font-semibold leading-tight ${active ? "text-accent-strong dark:text-accent-bright" : ""}`}>
+                          {t.mapStyle.themes[th].label}
+                        </span>
+                        <span className={`block text-[11px] ${active ? "text-ink-600 dark:text-ink-300" : "text-ink-500 dark:text-ink-400"}`}>
+                          {th === "explore" && km > 0 ? t.mapStyle.exploreKm(kmText) : t.mapStyle.themes[th].sub}
+                        </span>
+                      </span>
+                      {active && (
+                        <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-accent text-white">
+                          <Check size={14} strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
 
           {mapTheme === "explore" && km > 0 && (
             <button
@@ -172,7 +188,7 @@ export default function MapStyleSheet({ open, dark, mapTheme, onMapTheme, vehicl
             </button>
           )}
 
-          {mapTheme === "drive" && (
+          {isDriveTheme(mapTheme) && (
             <>
               <p className={heading}>{t.mapStyle.car}</p>
               <div role="radiogroup" aria-label={t.mapStyle.car} className="grid grid-cols-3 gap-2">

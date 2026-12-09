@@ -9,7 +9,7 @@ import { along, angleDiff, atDistance, bearing, bounds, haversine } from "@/lib/
 import { maneuverArrow, type RouteTracker } from "@/lib/navigation";
 import type { NavAnchor } from "@/hooks/useNavigation";
 import { loadExplored, onExploredChange } from "@/lib/explore";
-import { ALWAYS_3D, buildStyle, FALLBACK_STYLES, metres, routeColors, type MapTheme } from "@/lib/mapstyle";
+import { ALWAYS_3D, buildStyle, FALLBACK_STYLES, isDriveTheme, metres, routeColors, type MapTheme } from "@/lib/mapstyle";
 import { LANE_OFFSET, offsetPoint } from "@/lib/lane";
 import type { Messages } from "@/lib/i18n";
 import Radar, { type RadarHandle } from "./Radar";
@@ -289,7 +289,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     const rc = routeColors(mapThemeRef.current, dark);
     const style = map.getStyle();
     // Avondstad: de route ligt óp de weg, dus onder de gebouwen (die schermen hem af).
-    const drive = mapThemeRef.current === "drive";
+    const drive = isDriveTheme(mapThemeRef.current);
     const beforeId = drive && map.getLayer("dsr-buildings") ? "dsr-buildings" : style.layers?.find((l) => l.type === "symbol")?.id;
 
     if (!map.getSource("fastest")) map.addSource("fastest", { type: "geojson", data: EMPTY });
@@ -514,6 +514,34 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       set("worst-line", metres(1.4, 4.5));
       set("maneuver-casing", metres(1.5, 8));
       set("maneuver-line", metres(0.85, 4.5));
+      // Richtingspijltjes in de gidslijn: wit, om de paar meter, op de rijstrook.
+      if (!map.hasImage("nav-chevron")) {
+        const img = renderPattern("nav-chevron");
+        if (img) map.addImage("nav-chevron", img, { pixelRatio: 2 });
+      }
+      // Pijltje = 1,1 m breed (32 px); de verschuiving naar de rijstrook in dezelfde eenheid.
+      const iconSize = (zz: number) => (1.1 * 2 ** zz) / 96378 / 32;
+      map.addLayer(
+        {
+          id: "route-chevrons",
+          type: "symbol",
+          source: "worst",
+          minzoom: 15,
+          layout: {
+            "symbol-placement": "line",
+            "symbol-spacing": 70,
+            "icon-image": "nav-chevron",
+            "icon-size": ["interpolate", ["exponential", 2], ["zoom"], 15, iconSize(15), 24, iconSize(24)],
+            "icon-offset": [0, (LANE_OFFSET / 1.1) * 32],
+            "icon-rotation-alignment": "map",
+            "icon-pitch-alignment": "map",
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+          },
+          paint: { "icon-opacity": 0.9 },
+        },
+        beforeId,
+      );
     }
     // De 3D-laag (auto, bomen, palen) terugzetten na een stijlwissel.
     if (driveRef.current && !map.getLayer("drive-3d")) map.addLayer(driveRef.current.layer);
@@ -766,18 +794,28 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         targetHeading = a.heading;
         dispAlong = null;
       }
-      dispHeading = dispHeading == null ? targetHeading : dispHeading + angleDiff(dispHeading, targetHeading) * (1 - Math.exp(-dt * 4));
+      // Strak: koers zachter bijsturen (geen schokjes in de camera).
+      const headRate = mapThemeRef.current === "clean3d" ? 2.6 : 4;
+      dispHeading = dispHeading == null ? targetHeading : dispHeading + angleDiff(dispHeading, targetHeading) * (1 - Math.exp(-dt * headRate));
 
       // Rij-weergave: de auto is 3D (three.js) en rijdt op de rechter rijstrook.
-      const drive = mapThemeRef.current === "drive" && !!driveRef.current;
-      const lanePos = drive ? offsetPoint(pos, dispHeading, LANE_OFFSET) : pos;
+      const drive = isDriveTheme(mapThemeRef.current) && !!driveRef.current;
+      const clean = mapThemeRef.current === "clean3d";
+      // De auto volgt de weg zelf (raaklijn op 3 m achter tot 4 m vóór hem); alleen de camera stuurt zacht bij.
+      let carHeading = dispHeading;
+      if (drive && dispAlong != null) {
+        const b = atDistance(line, acc, Math.max(0, dispAlong - 3)).point;
+        const f = atDistance(line, acc, Math.min(total, dispAlong + 4)).point;
+        if (haversine(b, f) > 1) carHeading = bearing(b, f);
+      }
+      const lanePos = drive ? offsetPoint(pos, carHeading, LANE_OFFSET) : pos;
       if (drive) {
         arrowRef.current?.remove();
         arrowRef.current = null;
         const step = n.next >= 0 ? n.route.steps[n.next] : null;
         driveRef.current!.update({
           pos: lanePos,
-          heading: dispHeading,
+          heading: carHeading,
           along: dispAlong,
           route: n.route,
           next: step ? { step, index: n.next } : null,
@@ -825,9 +863,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
           padKey = key;
         }
         const kmh = n.speedKmh ?? 30;
-        const z = kmh > 80 ? 20.7 : kmh > 50 ? 21.0 : 21.3;
-        camZoom += (z - camZoom) * (1 - Math.exp(-dt * 1.2));
-        camPitch += (76 - camPitch) * (1 - Math.exp(-dt * 2));
+        // Strak: iets hoger en verder vooruit kijken, en alles trager bijsturen (rustiger beeld).
+        const z = clean ? (kmh > 80 ? 20.2 : kmh > 50 ? 20.5 : 20.8) : kmh > 80 ? 20.7 : kmh > 50 ? 21.0 : 21.3;
+        camZoom += (z - camZoom) * (1 - Math.exp(-dt * (clean ? 0.8 : 1.2)));
+        camPitch += ((clean ? 70 : 76) - camPitch) * (1 - Math.exp(-dt * (clean ? 1.4 : 2)));
         map.jumpTo({ center: lanePos, bearing: dispHeading, zoom: camZoom, pitch: camPitch });
       } else if (n.following) {
         const h = map.getContainer().clientHeight;
@@ -865,16 +904,16 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
   /* ------------------------------ Rij-weergave (Avondstad): 3D-laag aan/uit */
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !navActive || mapTheme !== "drive") return;
+    if (!map || !navActive || !isDriveTheme(mapTheme)) return;
     let cancelled = false;
     // three.js pas laden als het nodig is (scheelt ~150 kB voor iedereen die het niet gebruikt).
     void import("@/lib/drive3d").then((mod) => {
       if (cancelled) return;
-      const d = mod.createDriveLayer(map, carRef.current);
+      const d = mod.createDriveLayer(map, carRef.current, mapTheme === "clean3d" ? "clean" : "sunset");
       driveRef.current = d;
       if (styleLoaded.current && !map.getLayer("drive-3d")) map.addLayer(d.layer);
       // Breder beeldveld: meer "game", en de auto blijft goed zichtbaar.
-      map.setVerticalFieldOfView(58);
+      map.setVerticalFieldOfView(mapTheme === "clean3d" ? 52 : 58);
     });
     return () => {
       cancelled = true;
@@ -1225,10 +1264,11 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
           <div className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 55%, transparent 58%, rgba(45,18,0,0.42) 100%)" }} />
         </>
       )}
-      {mapTheme === "drive" && nav && (
+      {isDriveTheme(mapTheme) && nav && (
         <div className="pointer-events-none fixed left-3 z-30" style={{ bottom: "calc(var(--sab) + 104px)" }}>
           <Radar
             ref={radarRef}
+            variant={mapTheme === "clean3d" ? "clean" : "game"}
             route={nav.route.geometry.coordinates}
             turn={nav.next >= 0 ? (nav.route.steps[nav.next]?.location ?? null) : null}
           />

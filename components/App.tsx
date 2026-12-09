@@ -41,7 +41,7 @@ import { highlightsOf } from "@/lib/highlights";
 import { DWELL_MIN } from "@/lib/hours";
 import { useI18n } from "@/lib/i18n";
 import { KIND_COLOR } from "@/lib/kinds";
-import { MAP_THEMES, type MapTheme } from "@/lib/mapstyle";
+import { isDriveTheme, MAP_THEMES, type MapTheme } from "@/lib/mapstyle";
 import { onBackButton, setStatusBar, shareImage } from "@/lib/native";
 import { newSeed, planRoute } from "@/lib/planner";
 import { placeKey, useLikes } from "@/lib/likes";
@@ -1159,7 +1159,7 @@ export default function App() {
           onDirect={nav.goDirect}
           onClearBanner={nav.clearBanner}
           onInsets={setNavInsets}
-          leftLift={mapTheme === "drive" ? 146 : 0}
+          leftLift={isDriveTheme(mapTheme) ? 146 : 0}
         />
       ) : (
         <>

@@ -16,6 +16,8 @@ interface Props {
   /** Volgende afslag, als stip op de radar. */
   turn: LngLat | null;
   size?: number;
+  /** "game" (Avondstad: donker, paarse route) of "clean" (Strak: licht, groene route). */
+  variant?: "game" | "clean";
 }
 
 /**
@@ -23,7 +25,8 @@ interface Props {
  * met de route in paars, je volgende afslag als gele stip en jij als pijl in het
  * midden. Een aparte, heel eenvoudige kaart, zodat hij de telefoon weinig kost.
  */
-const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size = 132 }, ref) {
+const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size = 132, variant = "game" }, ref) {
+  const clean = variant === "clean";
   const boxRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const northRef = useRef<HTMLDivElement>(null);
@@ -34,7 +37,7 @@ const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size 
     if (!boxRef.current) return;
     const map = new maplibregl.Map({
       container: boxRef.current,
-      style: radarStyle(),
+      style: radarStyle(variant),
       center: [5.29, 52.13],
       zoom: 15.4,
       interactive: false,
@@ -46,8 +49,8 @@ const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size 
     map.on("load", () => {
       map.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       map.addSource("turn", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      map.addLayer({ id: "route-case", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#3a0b45", "line-width": 7 } });
-      map.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#e04cf0", "line-width": 4 } });
+      map.addLayer({ id: "route-case", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": clean ? "#0b5c44" : "#3a0b45", "line-width": 7 } });
+      map.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": clean ? "#139168" : "#e04cf0", "line-width": 4 } });
       map.addLayer({
         id: "turn",
         type: "circle",
@@ -90,14 +93,18 @@ const Radar = forwardRef<RadarHandle, Props>(function Radar({ route, turn, size 
   return (
     <div
       className="pointer-events-none relative overflow-hidden rounded-full shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
-      style={{ width: size, height: size, border: "4px solid #1b1813", outline: "2px solid rgba(255,255,255,0.65)", outlineOffset: -7 }}
+      style={
+        clean
+          ? { width: size, height: size, border: "4px solid #ffffff", boxShadow: "0 4px 14px rgba(0,0,0,0.18)" }
+          : { width: size, height: size, border: "4px solid #1b1813", outline: "2px solid rgba(255,255,255,0.65)", outlineOffset: -7 }
+      }
       aria-hidden
     >
       {/* Vaste maat: MapLibre maakt de container zelf "relative", dus inset-0 werkt niet. */}
       <div ref={boxRef} style={{ width: size - 8, height: size - 8 }} />
       {/* Jij: witte pijl in het midden (de kaart draait mee, dus altijd naar boven). */}
       <svg className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" width="20" height="22" viewBox="0 0 20 22">
-        <path d="M10 1 L18 20 L10 15.5 L2 20 Z" fill="#ffffff" stroke="#1b1813" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M10 1 L18 20 L10 15.5 L2 20 Z" fill={clean ? "#139168" : "#ffffff"} stroke={clean ? "#ffffff" : "#1b1813"} strokeWidth="2" strokeLinejoin="round" />
       </svg>
       {/* Noorden: een "N" op de rand die meedraait. */}
       <div ref={northRef} className="absolute inset-0">
