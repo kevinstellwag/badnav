@@ -70,6 +70,8 @@ export interface NavState {
   plain: boolean;
   /** Actuele verkeersmeldingen (NDW), ververst tijdens het rijden. */
   traffic: TrafficEvent[] | null;
+  /** Welke meldingen precies op de huidige route liggen (voor de kaart). */
+  trafficHits: TrafficHit[];
   /** Eerstvolgende file of afsluiting op je route. */
   trafficAhead: { kind: TrafficKind; dist: number; delay: number; road?: string } | null;
 }
@@ -96,6 +98,7 @@ const INITIAL: NavState = {
   newBadges: [],
   plain: false,
   traffic: null,
+  trafficHits: [],
   trafficAhead: null,
 };
 
@@ -206,7 +209,7 @@ export function useNavigation(opts: Options) {
       cur.lastTimeAt = 0;
       cur.announced = new Set();
       cur.trafficHits = hitsOnRoute(cur.trafficEvents, route);
-      setState((s) => ({ ...s, route, tracker, waypoints }));
+      setState((s) => ({ ...s, route, tracker, waypoints, trafficHits: cur.trafficHits }));
       void loadMaxspeeds(route);
     },
     [loadMaxspeeds],
@@ -553,6 +556,7 @@ export function useNavigation(opts: Options) {
       muted: speech.isMuted(),
       gps: o.simulate ? "ok" : "searching",
       traffic: plan.traffic?.events ?? null,
+      trafficHits: cur.trafficHits,
     });
 
     // Verkeer verversen zolang je rijdt (alleen als er verkeersinfo is: Nederland).
@@ -565,7 +569,7 @@ export function useNavigation(opts: Options) {
         if (!feed || !cur.active) return;
         cur.trafficEvents = feed.events;
         cur.trafficHits = hitsOnRoute(feed.events, cur.tracker.route);
-        setState((s) => ({ ...s, traffic: feed.events }));
+        setState((s) => ({ ...s, traffic: feed.events, trafficHits: cur.trafficHits }));
       }, TRAFFIC_REFRESH_MS);
     }
 
