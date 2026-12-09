@@ -6,6 +6,7 @@ import { clearExplored, exploredKm, onExploredChange } from "@/lib/explore";
 import { useI18n } from "@/lib/i18n";
 import { MAP_THEMES, paletteFor, routeColors, type MapTheme } from "@/lib/mapstyle";
 import { THEME_VEHICLE, VEHICLES, vehicleSvg, type VehicleId } from "@/lib/vehicles";
+import { CARS, carSideSvg, type CarId } from "@/lib/cars";
 
 interface Props {
   open: boolean;
@@ -15,6 +16,9 @@ interface Props {
   /** "auto" = voertuig dat bij het thema hoort. */
   vehicle: VehicleId | "auto";
   onVehicle: (v: VehicleId | "auto") => void;
+  /** Auto in de rij-weergave (Avondstad). */
+  car: CarId;
+  onCar: (c: CarId) => void;
   onClose: () => void;
 }
 
@@ -64,7 +68,7 @@ function Preview({ theme, dark }: { theme: MapTheme; dark: boolean }) {
   );
 }
 
-export default function MapStyleSheet({ open, dark, mapTheme, onMapTheme, vehicle, onVehicle, onClose }: Props) {
+export default function MapStyleSheet({ open, dark, mapTheme, onMapTheme, vehicle, onVehicle, car, onCar, onClose }: Props) {
   const { t, locale } = useI18n();
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -166,6 +170,33 @@ export default function MapStyleSheet({ open, dark, mapTheme, onMapTheme, vehicl
             >
               <Trash2 size={13} /> {t.mapStyle.exploreClear}
             </button>
+          )}
+
+          {mapTheme === "drive" && (
+            <>
+              <p className={heading}>{t.mapStyle.car}</p>
+              <div role="radiogroup" aria-label={t.mapStyle.car} className="grid grid-cols-3 gap-2">
+                {CARS.map((c) => {
+                  const active = c === car;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onCar(c)}
+                      className={`flex flex-col items-center gap-1 rounded-2xl px-1 pb-2 pt-2.5 transition active:scale-95 ${
+                        active ? "bg-accent-soft ring-2 ring-accent dark:bg-accent/15" : "bg-white ring-1 ring-ink-200 dark:bg-ink-800 dark:ring-ink-700"
+                      }`}
+                    >
+                      <span dangerouslySetInnerHTML={{ __html: carSideSvg(c, 96) }} />
+                      <span className="text-[12px] font-semibold">{t.mapStyle.cars[c]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[12px] text-ink-500 dark:text-ink-400">{t.mapStyle.carHint}</p>
+            </>
           )}
 
           <p className={heading}>{t.mapStyle.vehicle}</p>

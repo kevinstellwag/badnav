@@ -13,6 +13,7 @@ import { ALWAYS_3D, buildStyle, FALLBACK_STYLES, metres, routeColors, type MapTh
 import { LANE_OFFSET, offsetPoint } from "@/lib/lane";
 import type { Messages } from "@/lib/i18n";
 import Radar, { type RadarHandle } from "./Radar";
+import type { CarId } from "@/lib/cars";
 import { hasPattern, patternsInStyle, renderPattern } from "@/lib/patterns";
 import type { LngLat, Plan, RouteResult, RouteStep, Stop, TrafficEvent, TrafficHit, TrafficKind } from "@/lib/types";
 import { hitSegments } from "@/lib/traffic";
@@ -58,6 +59,8 @@ interface Props {
   theme: Theme;
   mapTheme: MapTheme;
   vehicle: VehicleId;
+  /** Auto in de rij-weergave (Avondstad). */
+  car: CarId;
   plan: Plan | null;
   /** Alle gekozen punten (ook tussenstops) voordat er een route is. */
   points: LngLat[];
@@ -154,7 +157,7 @@ const END_PIN = `<svg width="30" height="38" viewBox="0 0 30 38" aria-hidden="tr
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const MapView = forwardRef<MapHandle, Props>(function MapView(
-  { theme, mapTheme, vehicle, plan, points, start, end, userLocation, selectedId, onSelectStop, onSelectSight, padding, labels, nav, onUserPan },
+  { theme, mapTheme, vehicle, car, plan, points, start, end, userLocation, selectedId, onSelectStop, onSelectSight, padding, labels, nav, onUserPan },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -165,6 +168,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
   /** Rij-weergave (Avondstad): de three.js-laag, alleen tijdens navigeren. */
   const driveRef = useRef<ReturnType<typeof import("@/lib/drive3d").createDriveLayer> | null>(null);
   const radarRef = useRef<RadarHandle | null>(null);
+  const carRef = useRef(car);
+  carRef.current = car;
+  // Andere auto gekozen tijdens het rijden: meteen wisselen.
+  useEffect(() => driveRef.current?.setCar(car), [car]);
   const styleIdx = useRef(0);
   const styleLoaded = useRef(false);
   const tileErrors = useRef<number[]>([]);
@@ -863,7 +870,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     // three.js pas laden als het nodig is (scheelt ~150 kB voor iedereen die het niet gebruikt).
     void import("@/lib/drive3d").then((mod) => {
       if (cancelled) return;
-      const d = mod.createDriveLayer(map);
+      const d = mod.createDriveLayer(map, carRef.current);
       driveRef.current = d;
       if (styleLoaded.current && !map.getLayer("drive-3d")) map.addLayer(d.layer);
       // Breder beeldveld: meer "game", en de auto blijft goed zichtbaar.

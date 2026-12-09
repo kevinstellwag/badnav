@@ -62,6 +62,7 @@ import {
   type ThemePref,
 } from "@/lib/types";
 import { THEME_VEHICLE, VEHICLES, type VehicleId } from "@/lib/vehicles";
+import { CARS, type CarId } from "@/lib/cars";
 
 const MapView = dynamic(() => import("./MapView"), {
   ssr: false,
@@ -99,6 +100,7 @@ export default function App() {
   const [overviewKey, setOverviewKey] = useState(0);
   const [mapTheme, setMapTheme] = useState<MapTheme>("standard");
   const [vehiclePref, setVehiclePref] = useState<VehicleId | "auto">("auto");
+  const [car, setCar] = useState<CarId>("sedan");
   const [mapStyleOpen, setMapStyleOpen] = useState(false);
   const [exploreEmpty, setExploreEmpty] = useState(false);
   const [slots, setSlots] = useState<Slot[]>(() => [newSlot(), newSlot()]);
@@ -207,6 +209,8 @@ export default function App() {
     const mt = load<MapTheme>("dsr-maptheme", "standard");
     setMapTheme(MAP_THEMES.includes(mt) ? mt : "standard");
     const vp = load<VehicleId | "auto">("dsr-vehicle", "auto");
+    const cr = load<CarId>("dsr-car", "sedan");
+    setCar(CARS.includes(cr) ? cr : "sedan");
     setVehiclePref(vp === "auto" || VEHICLES.includes(vp) ? vp : "auto");
     setLoaded(true);
     return () => {
@@ -220,6 +224,7 @@ export default function App() {
   useEffect(() => void (loaded && save("dsr-simulate", simulate)), [simulate, loaded]);
   useEffect(() => void (loaded && save("dsr-maptheme", mapTheme)), [mapTheme, loaded]);
   useEffect(() => void (loaded && save("dsr-vehicle", vehiclePref)), [vehiclePref, loaded]);
+  useEffect(() => void (loaded && save("dsr-car", car)), [car, loaded]);
   const vehicle: VehicleId = vehiclePref === "auto" ? THEME_VEHICLE[mapTheme] : vehiclePref;
 
   // Ontdekken: elke rit kleurt de kaart een stukje in.
@@ -1104,6 +1109,7 @@ export default function App() {
         theme={theme}
         mapTheme={mapTheme}
         vehicle={vehicle}
+        car={car}
         plan={plan}
         points={slots.map((s) => s.place?.coord).filter((c): c is LngLat => Boolean(c))}
         start={start?.coord}
@@ -1232,6 +1238,8 @@ export default function App() {
         onMapTheme={setMapTheme}
         vehicle={vehiclePref}
         onVehicle={setVehiclePref}
+        car={car}
+        onCar={setCar}
         onClose={() => setMapStyleOpen(false)}
       />
 
