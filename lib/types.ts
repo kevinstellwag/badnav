@@ -67,6 +67,8 @@ export interface Stop {
 }
 
 export interface StopDetails {
+  /** "Dijkweg 12, Schoonhoven" */
+  address?: string;
   /** "Italiaans", "Pannenkoeken" … (OSM cuisine, ruw) */
   cuisine?: string;
   openingHours?: string;
