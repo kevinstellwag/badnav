@@ -33,8 +33,9 @@ import TrafficIcon from "./TrafficIcon";
 import type { MapHandle } from "./MapView";
 import { useNavigation } from "@/hooks/useNavigation";
 import { appleMapsUrl, googleMapsUrl, stopsToWaypoints } from "@/lib/deeplinks";
+import { formatHours } from "@/lib/describe";
 import { exploredKm, onExploredChange, recordPosition } from "@/lib/explore";
-import { cumulative, nearestOnLine } from "@/lib/geo";
+import { atDistance, cumulative, nearestOnLine } from "@/lib/geo";
 import { highlightsOf } from "@/lib/highlights";
 import { useI18n } from "@/lib/i18n";
 import { KIND_COLOR } from "@/lib/kinds";
@@ -513,13 +514,18 @@ export default function App() {
           : "",
       kinds: t.kinds,
       traffic: t.traffic.kinds,
-      jams: tr
-        ? [...tr.fastest, ...tr.via]
-            .filter((h) => (h.kind === "jam" || h.kind === "slow" ? h.delay >= 60 : h.kind === "closure" || h.kind === "accident"))
-            .filter((h) => !seen.has(h.id) && seen.add(h.id))
-            .sort((a, b) => b.delay - a.delay)
+      // Label midden op het stuk file, op de route waar hij ligt.
+      jams: tr && plan
+        ? [...tr.via.map((h) => ({ h, r: plan.route })), ...tr.fastest.map((h) => ({ h, r: plan.fastest }))]
+            .filter(({ h }) => (h.kind === "jam" || h.kind === "slow" ? h.delay >= 60 : h.kind === "closure" || h.kind === "accident"))
+            .filter(({ h }) => !seen.has(h.id) && seen.add(h.id))
+            .sort((a, b) => b.h.delay - a.h.delay)
             .slice(0, 3)
-            .map((h) => ({ coord: h.point, text: h.delay >= 60 ? `${t.traffic.kinds[h.kind]} +${dur(h.delay)}` : t.traffic.kinds[h.kind] }))
+            .map(({ h, r }) => {
+              const line = r.geometry.coordinates;
+              const coord = atDistance(line, cumulative(line), h.along + h.length / 2).point;
+              return { coord, text: h.delay >= 60 ? `${t.traffic.kinds[h.kind]} +${dur(h.delay)}` : t.traffic.kinds[h.kind] };
+            })
         : [],
     };
   }, [plan, dur, t]);
@@ -633,30 +639,26 @@ export default function App() {
           </ul>
         )}
 
-        {/* Actuele files: op de snelste route en (hopelijk niet) op deze route. */}
+        {/* Actuele files: waar precies op de route, en hoeveel het kost. */}
         {(jamFast || jamVia) && (
-          <div className="mt-3 space-y-1 rounded-2xl bg-danger/[0.06] px-3.5 py-2.5 text-[13px] leading-snug ring-1 ring-inset ring-danger/15 dark:bg-danger/15">
-            {jamFast && (
-              <p className="flex items-center gap-2">
-                <TrafficIcon kind={jamFast.kind} size={15} className="shrink-0 text-danger" />
-                <span className="tnum">
-                  <span className="text-ink-500 dark:text-ink-400">{t.traffic.onNormal}: </span>
-                  <span className="font-semibold">{hitText(jamFast)}</span>
-                </span>
-              </p>
-            )}
-            {jamVia ? (
-              <p className="flex items-center gap-2">
-                <TrafficIcon kind={jamVia.kind} size={15} className="shrink-0 text-danger" />
-                <span className="tnum">
-                  <span className="text-ink-500 dark:text-ink-400">{t.traffic.onVia}: </span>
-                  <span className="font-semibold">{hitText(jamVia)}</span>
-                </span>
-              </p>
-            ) : (
-              <p className="pl-[23px] font-medium text-accent dark:text-accent-bright">{t.traffic.clearVia}</p>
-            )}
-            <p className="pl-[23px] text-[11px] text-ink-400">{t.traffic.source}</p>
+          <div className="mt-3 rounded-2xl bg-danger/[0.05] px-3.5 py-3 text-[13px] leading-snug ring-1 ring-inset ring-danger/15 dark:bg-danger/15">
+            {jamVia && tr && <RouteStrip route={plan.route} hits={tr.via} stops={plan.stops} />}
+            <ul className="space-y-1.5">
+              {[...(jamVia ? [{ h: jamVia, label: t.traffic.onVia }] : []), ...(jamFast && jamFast.id !== jamVia?.id ? [{ h: jamFast, label: t.traffic.onNormal }] : [])].map(({ h, label }) => (
+                <li key={`${label}-${h.id}`} className="flex items-start gap-2">
+                  <TrafficIcon kind={h.kind} size={15} className="mt-0.5 shrink-0 text-danger" />
+                  <span className="tnum min-w-0">
+                    <span className="text-ink-500 dark:text-ink-400">{label}: </span>
+                    <span className="font-semibold">{hitText(h)}</span>
+                    <span className="block text-[12px] text-ink-500 dark:text-ink-400">
+                      {t.traffic.where(dist(h.along), h.length >= 300 ? dist(h.length) : null)}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!jamVia && <p className="mt-1.5 pl-[23px] font-medium text-accent dark:text-accent-bright">{t.traffic.clearVia}</p>}
+            <p className="mt-1.5 pl-[23px] text-[11px] text-ink-400">{t.traffic.source}</p>
           </div>
         )}
 
@@ -730,15 +732,33 @@ export default function App() {
                         <span className="truncate text-[15px] font-semibold">{s.name}</span>
                         <span className="tnum shrink-0 text-[12px] text-ink-400">{t.plan.at(dist(along))}</span>
                       </span>
-                      <span className={`block text-[13px] leading-snug text-ink-500 dark:text-ink-400 ${isSel ? "" : "truncate"}`}>
-                        {s.custom ? [t.plan.yourStop, s.reason].filter(Boolean).join(" · ") : `${t.kinds[s.kind]}${s.reason ? ` · ${s.reason}` : ""}`}
+                      <span className="block truncate text-[13px] leading-snug text-ink-500 dark:text-ink-400">
+                        {s.custom ? [t.plan.yourStop, s.reason].filter(Boolean).join(" · ") : `${t.kinds[s.kind]}${s.reason ? ` · ${s.reason.split(" · ")[0]}` : ""}`}
                       </span>
+                      {/* Waarom deze stop? Altijd zichtbaar bij automatisch gekozen plekken. */}
+                      {!s.custom && s.why && (
+                        <span className="mt-2 block rounded-xl bg-ink-50 px-3 py-2.5 ring-1 ring-inset ring-ink-100 dark:bg-ink-800/70 dark:ring-ink-700">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em]" style={{ color: KIND_COLOR[s.kind] }}>
+                            {t.plan.why}
+                          </span>
+                          <span className="mt-0.5 block text-[13.5px] leading-snug text-ink-700 dark:text-ink-200">{s.why}</span>
+                          {s.facts && s.facts.length > 0 && (
+                            <span className="mt-2 flex flex-wrap gap-1">
+                              {s.facts.map((f) => (
+                                <span key={f} className="rounded-full bg-white px-2 py-0.5 text-[11.5px] font-medium text-ink-600 ring-1 ring-inset ring-ink-200 dark:bg-ink-850 dark:text-ink-300 dark:ring-ink-700">
+                                  {f}
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                        </span>
+                      )}
                       {isSel && (
                         <span className="fade-up mt-2.5 flex flex-wrap gap-2">
                           {s.details?.openingHours && (
                             <span className="flex max-w-full items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[12px] text-ink-600 ring-1 ring-ink-200 dark:bg-ink-850 dark:text-ink-300 dark:ring-ink-700">
                               <Clock size={12} />
-                              <span className="truncate">{s.details.openingHours}</span>
+                              <span className="truncate">{formatHours(s.details.openingHours, locale)}</span>
                             </span>
                           )}
                           {s.details?.website && (
@@ -749,7 +769,7 @@ export default function App() {
                               onClick={(e) => e.stopPropagation()}
                               className="flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[12px] font-medium text-ink-700 ring-1 ring-ink-200 transition hover:bg-ink-50 dark:bg-ink-850 dark:text-ink-200 dark:ring-ink-700"
                             >
-                              <Globe size={12} /> {t.plan.website}
+                              <Globe size={12} /> {/wikipedia\.org/.test(s.details.website) ? t.plan.wikipedia : t.plan.website}
                             </a>
                           )}
                           {!s.custom && (
@@ -904,6 +924,7 @@ export default function App() {
                 distToNext: nav.progress?.distToNext ?? Infinity,
                 following: nav.following,
                 traffic: nav.traffic,
+                trafficHits: nav.trafficHits,
                 overviewKey,
                 insets: navInsets,
               }
@@ -1019,6 +1040,38 @@ export default function App() {
         onClose={() => setOptionsOpen(false)}
       />
     </main>
+  );
+}
+
+/** De route als balk: waar de file zit en waar je stops liggen. */
+function RouteStrip({ route, hits, stops }: { route: Plan["route"]; hits: NonNullable<Plan["traffic"]>["via"]; stops: Plan["stops"] }) {
+  const line = route.geometry.coordinates;
+  const acc = cumulative(line);
+  const total = acc[acc.length - 1] || 1;
+  const pct = (m: number) => `${Math.max(0, Math.min(100, (m / total) * 100))}%`;
+  const color = (k: string) => (k === "slow" ? "#f08a24" : k === "closure" ? "#7d0f0a" : "#d93025");
+  return (
+    <div className="relative mb-3 mt-1 h-3" aria-hidden>
+      <div className="absolute inset-x-0 top-1 h-1 rounded-full bg-accent/70" />
+      {hits
+        .filter((h) => h.kind !== "roadworks")
+        .map((h) => (
+          <div
+            key={h.id}
+            className="absolute top-0.5 h-2 rounded-full"
+            style={{ left: pct(h.along), width: `max(6px, ${pct(Math.max(h.length, 1))})`, background: color(h.kind) }}
+          />
+        ))}
+      {stops.map((s) => (
+        <div
+          key={s.id}
+          className="absolute top-0 h-3 w-3 -translate-x-1/2 rounded-full ring-2 ring-white dark:ring-ink-850"
+          style={{ left: pct(nearestOnLine(line, acc, s.coord).along), background: KIND_COLOR[s.kind] }}
+        />
+      ))}
+      <div className="absolute left-0 top-0 h-3 w-3 -translate-x-1/2 rounded-full border-[2.5px] border-ink-600 bg-white dark:bg-ink-850" />
+      <div className="absolute right-0 top-0 h-3 w-3 translate-x-1/2 rounded-full bg-danger ring-2 ring-white dark:ring-ink-850" />
+    </div>
   );
 }
 
