@@ -28,7 +28,10 @@ function Preview({ theme, dark }: { theme: MapTheme; dark: boolean }) {
       : theme === "lego"
         ? // Noppen: glans, bovenvlak, zijkant en schaduw, net als de echte kaart.
           `radial-gradient(circle at 42% 38%, #a6e08a 0 0.8px, #4b9f4a 1.6px 3.1px, #2f6e2e 3.5px 3.9px, rgba(0,0,0,.18) 4.3px, transparent 4.8px) 0 0/12px 12px, ${p.background}`
-        : theme === "space"
+        : theme === "drive"
+          ? // Avondlucht boven zanderige grond.
+            `linear-gradient(180deg, #d7894a 0%, #f6c07a 38%, #a58d62 39%, #8f7852 100%)`
+          : theme === "space"
           ? `radial-gradient(circle at 15% 20%, #fff 0 1px, transparent 1.5px), radial-gradient(circle at 80% 35%, #9fc4ff 0 1px, transparent 1.5px), radial-gradient(circle at 60% 75%, #fff 0 0.8px, transparent 1.3px), radial-gradient(circle at 30% 65%, #fff 0 0.8px, transparent 1.3px), ${p.background}`
           : p.background;
   const fog = theme === "explore";

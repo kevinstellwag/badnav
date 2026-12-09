@@ -80,6 +80,8 @@ interface Props {
   onMapStyle: () => void;
   /** Meet de hoogte van de bovenste kaart en onderste balk voor de camera. */
   onInsets: (insets: { top: number; bottom: number }) => void;
+  /** Ruimte links onder die al bezet is (minimap in de rij-weergave), in px. */
+  leftLift?: number;
 }
 
 function Lanes({ step, label }: { step: RouteStep; label: string }) {
@@ -118,6 +120,7 @@ export default function NavigationView({
   onToast,
   onMapStyle,
   onInsets,
+  leftLift = 0,
 }: Props) {
   const { t, locale, units, dist, dur, clock } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -382,7 +385,7 @@ export default function NavigationView({
       </div>
 
       {/* Snelheid + limiet, links boven de balk */}
-      <div className="pointer-events-none fixed left-3 z-30 flex items-end gap-2" style={{ bottom: "calc(var(--sab) + 104px)" }}>
+      <div className="pointer-events-none fixed left-3 z-30 flex items-end gap-2" style={{ bottom: `calc(var(--sab) + ${104 + leftLift}px)` }}>
         <div
           className={`grid h-[58px] w-[58px] place-items-center rounded-full shadow-lg ring-1 ring-black/5 transition-colors ${
             over ? "bg-danger text-white" : "bg-white text-ink-900 dark:bg-ink-850 dark:text-ink-50 dark:ring-white/8"

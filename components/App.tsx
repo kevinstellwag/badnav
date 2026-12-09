@@ -684,6 +684,8 @@ export default function App() {
           : "",
       kinds: t.kinds,
       traffic: t.traffic.kinds,
+      sign: t.sign,
+      dist,
       // Label midden op het stuk file, op de route waar hij ligt.
       jams: tr && plan
         ? [...tr.via.map((h) => ({ h, r: plan.route })), ...tr.fastest.map((h) => ({ h, r: plan.fastest }))]
@@ -698,7 +700,7 @@ export default function App() {
             })
         : [],
     };
-  }, [plan, dur, t]);
+  }, [plan, dur, t, dist]);
 
   /* ------------------------------------------------------------ Sheet-inhoud */
   const sectionLabel = "mb-2.5 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-400 dark:text-ink-500";
@@ -1151,6 +1153,7 @@ export default function App() {
           onDirect={nav.goDirect}
           onClearBanner={nav.clearBanner}
           onInsets={setNavInsets}
+          leftLift={mapTheme === "drive" ? 146 : 0}
         />
       ) : (
         <>
