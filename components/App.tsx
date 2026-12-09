@@ -267,8 +267,12 @@ export default function App() {
   const activeFilters = useMemo(() => Object.values(prefs).filter(Boolean).length, [prefs]);
 
   /* ------------------------------------------------------- Route berekenen */
+  const seedRef = useRef(newSeed());
+  /** De automatisch gekozen stops die nu in de route staan (om vast te zetten). */
+  const autoIds = (p: Plan | null, without?: string) => new Set((p?.stops ?? []).filter((s) => !s.custom && s.id !== without).map((s) => s.id));
+
   const run = useCallback(
-    async (opts: { another?: boolean; removed?: Set<string> } = {}) => {
+    async (opts: { another?: boolean; removed?: Set<string>; keep?: Set<string> } = {}) => {
       if (!start || !end) return;
       abortRef.current?.abort();
       const ctrl = new AbortController();
@@ -287,9 +291,11 @@ export default function App() {
           categories,
           prefs,
           locale,
-          seed: newSeed(),
+          // Stops vastgezet: zelfde seed, zodat de rest van de route zo veel mogelijk gelijk blijft.
+          seed: opts.keep ? seedRef.current : (seedRef.current = newSeed()),
           avoidIds: opts.another && plan ? new Set(plan.stops.map((s) => s.id)) : undefined,
           removedIds: opts.removed ?? removed,
+          keepIds: opts.keep,
           signal: ctrl.signal,
           onStage: setStage,
         });
@@ -317,13 +323,18 @@ export default function App() {
     if (lastPoints.current === pointsKey) return;
     lastPoints.current = pointsKey;
     // Andere vertrek- of bestemming: weggehaalde stops mogen weer meedoen.
-    const removedNow = lastEnds.current === endsKey ? removed : new Set<string>();
+    const lastEndsSame = lastEnds.current === endsKey;
+    const removedNow = lastEndsSame ? removed : new Set<string>();
     lastEnds.current = endsKey;
     setRemoved(removedNow);
     const hadPlan = status === "done" || status === "loading";
     abortRef.current?.abort();
     if (hadPlan && ready) {
-      const id = setTimeout(() => void run({ removed: removedNow }), 250);
+      // Zelfde vertrek en bestemming (je haalde een eigen stop weg of voegde er een toe):
+      // de gekozen stops blijven staan, er komen er geen nieuwe bij.
+      const stillAuto = new Set(slots.filter((x) => x.auto).map((x) => x.auto!.stopId));
+      const keep = lastEndsSame && plan ? new Set([...autoIds(plan)].filter((sid) => stillAuto.has(sid))) : undefined;
+      const id = setTimeout(() => void run({ removed: removedNow, keep }), 250);
       return () => clearTimeout(id);
     }
     setPlan(null);
@@ -434,7 +445,7 @@ export default function App() {
     const next = new Set(removed).add(id);
     setRemoved(next);
     setSlots((cur) => cur.filter((s) => s.auto?.stopId !== id));
-    void run({ removed: next });
+    void run({ removed: next, keep: autoIds(plan, id) });
   };
 
   /** Een stop uit de route halen: je eigen stop verdwijnt uit het zoekpaneel, een gekozen stop wordt overgeslagen. */
