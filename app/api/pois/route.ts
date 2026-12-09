@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import type { LngLat, Poi, RouteContext, StopDetails } from "@/lib/types";
+import { addressLine, geoapifyEnabled, geoapifyPlaces, mergePlaces, nominatimPlaces } from "@/lib/sources";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 40;
+export const maxDuration = 30;
 
 const MIRRORS = [
   "https://overpass-api.de/api/interpreter",
@@ -43,6 +44,8 @@ interface OsmElement {
 }
 
 const poiCache = new Map<string, { at: number; v: Poi[] }>();
+const nomCache = new Map<string, { at: number; v: Poi[] }>();
+const geoCache = new Map<string, { at: number; v: Poi[] }>();
 const wikiCache = new Map<string, { at: number; v: Poi[] }>();
 const ctxCache = new Map<string, { at: number; v: RouteContext | null }>();
 const CACHE_MS = 1000 * 60 * 30;
@@ -212,10 +215,12 @@ async function runOverpass(query: string, totalMs = 20000): Promise<OsmElement[]
     }
   };
   try {
-    return await Promise.any(MIRRORS.slice(0, 3).map((url, i) => attempt(url, i * 3500)));
-  } catch {
-    // Laatste poging op de vierde server.
-    return attempt(MIRRORS[3], 0);
+    const urls = MIRRORS.filter((_, i) => i * 3000 < totalMs - 3000);
+    return await Promise.any(urls.map((url, i) => attempt(url, i * 3000)));
+  } catch (e) {
+    // Alle servers faalden: geef de eerste echte reden door (bijv. "Overpass 429").
+    const first = e instanceof AggregateError ? e.errors[0] : e;
+    throw first instanceof Error ? first : new Error(String(first));
   } finally {
     for (const c of ctrls) c.abort();
   }
@@ -304,22 +309,6 @@ async function wikipediaPlaces(line: LngLat[], radius: number, lang: string): Pr
   return out;
 }
 
-/** Wikipedia en OSM noemen vaak dezelfde plek: dubbele eruit (OSM wint, met "bekend" erbij). */
-function mergeWiki(osm: Poi[], wiki: Poi[]): Poi[] {
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9à-ÿ]/g, "");
-  const out = [...osm];
-  for (const w of wiki) {
-    const twin = out.find(
-      (o) => (o.kind === w.kind || o.kind === "sight" || o.kind === "view") &&
-        Math.abs(o.coord[0] - w.coord[0]) < 0.01 && Math.abs(o.coord[1] - w.coord[1]) < 0.007 &&
-        (norm(o.name).includes(norm(w.name)) || norm(w.name).includes(norm(o.name))),
-    );
-    if (twin) twin.details = { ...twin.details, notable: true, website: twin.details?.website ?? w.details?.website };
-    else out.push(w);
-  }
-  return out;
-}
-
 /** Middelste punt van een weg, en de weg zelf (uitgedund), om er precies overheen te sturen. */
 function wayMiddle(geom: { lat: number; lon: number }[]): { coord: LngLat; path: LngLat[] } {
   const pts = geom.map((g) => [g.lon, g.lat] as LngLat);
@@ -336,6 +325,8 @@ function details(t: Record<string, string>): StopDetails {
   if (web && /^https?:\/\//.test(web)) d.website = web.slice(0, 200);
   if (t.outdoor_seating === "yes") d.terrace = true;
   if (t.wikidata || t.wikipedia) d.notable = true;
+  const address = addressLine(t);
+  if (address) d.address = address;
   return d;
 }
 
@@ -445,6 +436,14 @@ function normalize(elements: OsmElement[]): Poi[] {
   return pois;
 }
 
+/** Een bron mag nooit de hele aanvraag laten hangen: na `ms` geven we op met een lege uitkomst. */
+function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<{ ok: boolean; v: T; error?: string }> {
+  return Promise.race([
+    p.then((v) => ({ ok: true, v })).catch((e: unknown) => ({ ok: false, v: fallback, error: String((e as Error)?.message ?? e).slice(0, 80) })),
+    new Promise<{ ok: boolean; v: T; error?: string }>((r) => setTimeout(() => r({ ok: false, v: fallback, error: "timeout" }), ms)),
+  ]);
+}
+
 export async function POST(req: Request) {
   let body: Body;
   try {
@@ -462,6 +461,7 @@ export async function POST(req: Request) {
 
   const stopKinds = body.kinds.filter((k) => STOP_KINDS.includes(k));
   const roadKinds = body.kinds.filter((k) => ROAD_KINDS.includes(k));
+  const placeKinds = stopKinds.filter((k): k is "view" | "cafe" | "restaurant" | "sight" | "nature" => k !== "ferry");
 
   const cached = async <T,>(map: Map<string, { at: number; v: T }>, key: string, make: () => Promise<T>) => {
     const hit = map.get(key);
@@ -472,36 +472,65 @@ export async function POST(req: Request) {
     return v;
   };
 
-  // Drie losse verzoeken tegelijk: als het zware deel (wegen, omgeving) hapert,
-  // komen de stops toch gewoon binnen.
+  // Alle bronnen tegelijk, elk met een eigen tijdslimiet. Samen blijft het ruim onder de
+  // limiet van de server, dus de app krijgt altijd antwoord (desnoods met minder plekken).
   const stopQ = stopKinds.length ? buildStopQuery({ ...body, kinds: stopKinds }) : null;
   const roadQ = roadKinds.length ? buildRoadQuery({ ...body, kinds: roadKinds }) : null;
   const ctxQ = body.context ? buildContextQuery(body) : null;
-  const wikiWanted = stopKinds.includes("sight") || stopKinds.includes("view");
+  const lineKey = `${lang}|${body.radius}|${polyOf(body.line)}`;
+  const empty: Poi[] = [];
 
-  const [stopRes, roadRes, ctxRes, wikiRes] = await Promise.allSettled([
-    stopQ ? cached(poiCache, stopQ, async () => normalize(await runOverpass(stopQ, 22000))) : Promise.resolve([] as Poi[]),
-    roadQ ? cached(poiCache, roadQ, async () => normalize(await runOverpass(roadQ, 18000))) : Promise.resolve([] as Poi[]),
-    ctxQ ? cached(ctxCache, ctxQ, async () => normalizeContext(await runOverpass(ctxQ, 18000))) : Promise.resolve(null),
-    wikiWanted ? cached(wikiCache, `${lang}|${body.radius}|${polyOf(body.line)}`, () => wikipediaPlaces(body.line, body.radius, lang)) : Promise.resolve([] as Poi[]),
+  const [osm, roads, ctx, wiki, nom, geo] = await Promise.all([
+    stopQ ? within(cached(poiCache, stopQ, async () => normalize(await runOverpass(stopQ, 15000))), 16000, empty) : Promise.resolve({ ok: true, v: empty }),
+    roadQ ? within(cached(poiCache, roadQ, async () => normalize(await runOverpass(roadQ, 12000))), 13000, empty) : Promise.resolve({ ok: true, v: empty }),
+    ctxQ ? within(cached(ctxCache, ctxQ, async () => normalizeContext(await runOverpass(ctxQ, 14000))), 15000, null) : Promise.resolve({ ok: true, v: null }),
+    stopKinds.length ? within(cached(wikiCache, lineKey, () => wikipediaPlaces(body.line, body.radius, lang)), 8000, empty) : Promise.resolve({ ok: true, v: empty }),
+    placeKinds.length ? within(cached(nomCache, `${placeKinds.join(",")}|${lineKey}`, () => nominatimPlaces(body.line, placeKinds, lang, 12000)), 14000, empty) : Promise.resolve({ ok: true, v: empty }),
+    placeKinds.length && geoapifyEnabled()
+      ? within(cached(geoCache, `${placeKinds.join(",")}|${lineKey}`, () => geoapifyPlaces(body.line, placeKinds, body.radius, lang)), 9000, empty)
+      : Promise.resolve({ ok: true, v: empty }),
   ]);
 
-  const osmStops = stopRes.status === "fulfilled" ? stopRes.value : [];
-  const wiki = wikiRes.status === "fulfilled" ? wikiRes.value.filter((w) => stopKinds.includes(w.kind as Kind)) : [];
-  const roads = roadRes.status === "fulfilled" ? roadRes.value : [];
-  const context = ctxRes.status === "fulfilled" ? ctxRes.value : null;
-  const stopsFailed = Boolean(stopQ) && stopRes.status === "rejected";
+  const wikiStops = wiki.v.filter((w) => stopKinds.includes(w.kind as Kind) || w.kind === "sight");
+  const pois = mergePlaces(geo.v, osm.v, nom.v, wikiStops);
+  const status = (r: { ok: boolean; v: unknown; error?: string }, used: boolean) =>
+    !used ? "skipped" : r.ok ? `ok (${Array.isArray(r.v) ? r.v.length : r.v ? "data" : 0})` : `failed: ${r.error}`;
 
   return NextResponse.json({
-    pois: [...mergeWiki(osmStops, wiki), ...roads],
-    // "Haperend" alleen als de stops zelf niet lukten én Wikipedia ook niets gaf.
-    degraded: stopsFailed && !wiki.length,
-    context,
+    pois: [...pois, ...roads.v],
+    // Alleen "haperend" als geen enkele bron plekken opleverde terwijl er wel om gevraagd werd.
+    degraded: stopKinds.length > 0 && !pois.length && !osm.ok && !nom.ok && !geo.ok,
+    context: ctx.v,
     sources: {
-      overpass: stopQ ? (stopRes.status === "fulfilled" ? `ok (${osmStops.length})` : `failed: ${String((stopRes as PromiseRejectedResult).reason?.message ?? stopRes.reason).slice(0, 80)}`) : "skipped",
-      roads: roadQ ? (roadRes.status === "fulfilled" ? `ok (${roads.length})` : "failed") : "skipped",
-      context: ctxQ ? (context ? "ok" : "failed") : "skipped",
-      wikipedia: wikiWanted ? (wikiRes.status === "fulfilled" ? `ok (${wiki.length})` : "failed") : "skipped",
+      geoapify: geoapifyEnabled() ? status(geo, placeKinds.length > 0) : "no key",
+      overpass: status(osm, Boolean(stopQ)),
+      nominatim: status(nom, placeKinds.length > 0),
+      wikipedia: status(wiki, stopKinds.length > 0),
+      roads: status(roads, Boolean(roadQ)),
+      context: status(ctx, Boolean(ctxQ)),
     },
   });
 }
+
+/** Controle zonder route: GET /api/pois?check=1 test elke bron met een kleine vraag rond Gouda. */
+export async function GET(req: Request) {
+  if (!new URL(req.url).searchParams.has("check")) return NextResponse.json({ error: "use POST" }, { status: 405 });
+  const line: LngLat[] = [[4.70, 52.01], [4.76, 52.03]];
+  const t0 = Date.now();
+  const [osm, nom, wiki, geo] = await Promise.all([
+    within(runOverpass('[out:json][timeout:8];node["amenity"="cafe"](around:1500,52.0115,4.7105);out qt 5;', 9000), 10000, [] as OsmElement[]),
+    within(nominatimPlaces(line, ["cafe"], "nl", 6000), 8000, empty0()),
+    within(wikipediaPlaces(line, 3000, "nl"), 8000, empty0()),
+    geoapifyEnabled() ? within(geoapifyPlaces(line, ["cafe"], 2000, "nl"), 8000, empty0()) : Promise.resolve({ ok: false, v: empty0(), error: "no key" }),
+  ]);
+  const show = (r: { ok: boolean; v: unknown[]; error?: string }) => (r.ok ? `ok: ${r.v.length} gevonden` : `mislukt: ${r.error}`);
+  return NextResponse.json({
+    overpass: show(osm),
+    nominatim: show(nom),
+    wikipedia: show(wiki),
+    geoapify: show(geo),
+    voorbeeld: nom.v.slice(0, 3).map((p) => `${p.name} · ${p.details?.address ?? "?"}`),
+    ms: Date.now() - t0,
+  });
+}
+const empty0 = (): Poi[] => [];
