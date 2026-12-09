@@ -1,6 +1,6 @@
 "use client";
 
-import { Award, FlaskConical, Lock, Ship, TrafficCone, Wallet, X } from "lucide-react";
+import { Award, FlaskConical, Lock, Ship, TrafficCone, Volume2, Wallet, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { BADGES, loadTotals } from "@/lib/badges";
 import { useI18n } from "@/lib/i18n";
@@ -14,6 +14,9 @@ interface Props {
   order: (keyof Prefs)[];
   simulate: boolean;
   onSimulate: (v: boolean) => void;
+  /** Gesproken aanwijzingen standaard aan of uit. */
+  voice: boolean;
+  onVoice: (v: boolean) => void;
   themePref: ThemePref;
   onThemePref: (t: ThemePref) => void;
   onClose: () => void;
@@ -79,7 +82,7 @@ function Segmented<T extends string>({
   );
 }
 
-export default function OptionsSheet({ open, prefs, onChange, order, simulate, onSimulate, themePref, onThemePref, onClose }: Props) {
+export default function OptionsSheet({ open, prefs, onChange, order, simulate, onSimulate, voice, onVoice, themePref, onThemePref, onClose }: Props) {
   const { t, locale, units, setLocale, setUnits } = useI18n();
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -162,6 +165,16 @@ export default function OptionsSheet({ open, prefs, onChange, order, simulate, o
           </ul>
 
           <p className={heading}>{t.options.app}</p>
+          <div className="flex items-center gap-3.5 py-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-accent-soft text-accent dark:bg-accent/15 dark:text-accent-bright">
+              <Volume2 size={19} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-medium leading-tight">{t.options.voice.title}</span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-ink-500 dark:text-ink-400">{t.options.voice.sub}</span>
+            </span>
+            <Switch label={t.options.voice.title} checked={voice} onChange={onVoice} />
+          </div>
           <div className="flex items-center justify-between py-2.5">
             <span className="text-[15px] font-medium">{t.options.language}</span>
             <Segmented<Locale>

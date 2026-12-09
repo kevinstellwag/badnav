@@ -159,7 +159,8 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4200);
   }, []);
 
-  const nav = useNavigation({ plan, prefs, simulate, locale, units, speechLang, onToast: flash });
+  const [voice, setVoice] = useState(true);
+  const nav = useNavigation({ plan, prefs, simulate, locale, units, speechLang, voice, onToast: flash });
 
   // Thema, voorkeuren (regio-afhankelijke standaard), stijl en simulatie laden.
   useEffect(() => {
@@ -206,6 +207,7 @@ export default function App() {
       window.history.replaceState(null, "", window.location.pathname);
     }
     setSimulate(load("dsr-simulate", false));
+    setVoice(load("dsr-voice", true));
     const mt = load<MapTheme>("dsr-maptheme", "standard");
     setMapTheme(MAP_THEMES.includes(mt) ? mt : "standard");
     const vp = load<VehicleId | "auto">("dsr-vehicle", "auto");
@@ -222,6 +224,7 @@ export default function App() {
   useEffect(() => void (loaded && save("viavia-style", style)), [style, loaded]);
   useEffect(() => void (loaded && save("viavia-categories", categories)), [categories, loaded]);
   useEffect(() => void (loaded && save("dsr-simulate", simulate)), [simulate, loaded]);
+  useEffect(() => void (loaded && save("dsr-voice", voice)), [voice, loaded]);
   useEffect(() => void (loaded && save("dsr-maptheme", mapTheme)), [mapTheme, loaded]);
   useEffect(() => void (loaded && save("dsr-vehicle", vehiclePref)), [vehiclePref, loaded]);
   useEffect(() => void (loaded && save("dsr-car", car)), [car, loaded]);
@@ -1262,6 +1265,8 @@ export default function App() {
         order={region.prefOrder}
         simulate={simulate}
         onSimulate={setSimulate}
+        voice={voice}
+        onVoice={setVoice}
         themePref={themePref}
         onThemePref={changeThemePref}
         onClose={() => setOptionsOpen(false)}
