@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* Telefoon liggend: panelen in een kolom links, de kaart rechts. */
+@custom-variant ls (@media (orientation: landscape) and (max-height: 560px));
 
 @theme {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -29,7 +31,22 @@
 :root {
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  /* Navigatie: waar snelheid, minimap en knoppen staan (staand: boven de onderste balk). */
+  --navb: calc(var(--sab) + 104px);
+  --navl: 12px;
+  --navr: 12px;
   color-scheme: light;
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  :root {
+    /* Breedte van de kolom links (zoekveld, overzicht, afslagkaart). */
+    --col: min(380px, 44vw);
+    --navb: calc(var(--sab) + 12px);
+    --navl: calc(var(--sal) + var(--col) + 24px);
+    --navr: calc(var(--sar) + 12px);
+  }
 }
 .dark {
   color-scheme: dark;
