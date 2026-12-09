@@ -52,7 +52,7 @@ export interface NavView {
   /** Ophogen = toon het hele resterende stuk route. */
   overviewKey: number;
   /** Ruimte voor de navigatiekaart (boven) en balk (onder). */
-  insets: { top: number; bottom: number };
+  insets: { top: number; bottom: number; left?: number };
 }
 
 interface Props {
@@ -72,7 +72,7 @@ interface Props {
   /** Klik op een plek onderweg (stip op de kaart). */
   onSelectSight?: (id: string) => void;
   /** Ruimte die de zoekpil (boven) en bottom sheet (onder) innemen. */
-  padding: { top: number; bottom: number };
+  padding: { top: number; bottom: number; left?: number };
   labels: {
     /** Reistijd van de route, als label op de lijn. */
     routeTime: string;
@@ -122,6 +122,30 @@ function kindSvg(kind: Stop["kind"], size: number) {
 }
 
 /** Bestemmingspin: rode druppel met witte stip. */
+/**
+ * Rij-weergave: de 3D-laag tekent bruggen met hoogte. De platte brugstukken op de
+ * kaart dan verbergen (anders zie je een tweede weg op het water eronder).
+ */
+const flatBridgeFilters = new WeakMap<MLMap, Map<string, unknown>>();
+function hideFlatBridges(map: MLMap, hide: boolean) {
+  const style = map.getStyle();
+  if (!style?.layers) return;
+  let saved = flatBridgeFilters.get(map);
+  if (hide) {
+    saved = new Map();
+    flatBridgeFilters.set(map, saved);
+    for (const l of style.layers) {
+      if (l.type !== "line" || !l.id.startsWith("road-")) continue;
+      const f = map.getFilter(l.id);
+      saved.set(l.id, f);
+      map.setFilter(l.id, ["all", f ?? true, ["!=", ["get", "brunnel"], "bridge"]] as maplibregl.FilterSpecification);
+    }
+  } else if (saved) {
+    for (const [id, f] of saved) if (map.getLayer(id)) map.setFilter(id, (f ?? null) as maplibregl.FilterSpecification | null);
+    flatBridgeFilters.delete(map);
+  }
+}
+
 /** Korte tekst voor het zwevende afslagbord ("Links af", "Rotonde: afslag 2"). */
 function signLabel(step: RouteStep | null, L: Messages["sign"]): string {
   if (!step) return "";
@@ -214,7 +238,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       bottom *= f;
     }
     const side = Math.min(48, w * 0.1);
-    return { top, bottom, left: side, right: side + 52 };
+    // Liggend: links zit de kolom met panelen.
+    const colLeft = n ? (n.insets.left ?? 0) : (paddingRef.current.left ?? 0);
+    return { top, bottom, left: side + colLeft, right: side + 52 };
   }, []);
 
   /** Verkeersmeldingen: tijdens het rijden de verse, anders die van het plan. */
@@ -544,7 +570,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       );
     }
     // De 3D-laag (auto, bomen, palen) terugzetten na een stijlwissel.
-    if (driveRef.current && !map.getLayer("drive-3d")) map.addLayer(driveRef.current.layer);
+    if (driveRef.current && !map.getLayer("drive-3d")) {
+      map.addLayer(driveRef.current.layer);
+      hideFlatBridges(map, true);
+    }
     syncData();
   }, [syncData]);
 
@@ -580,6 +609,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       pitchWithRotate: false,
       dragRotate: false,
       fadeDuration: 150,
+      // Vloeiende randen (anti-aliasing): vooral bij 3D-gebouwen en de rij-weergave een groot verschil.
+      canvasContextAttributes: { antialias: true },
       // Tot 80° kantelen voor de rij-weergave (camera laag achter de auto).
       maxPitch: 80,
       maxZoom: 23.5,
@@ -821,6 +852,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
           next: step ? { step, index: n.next } : null,
           distToNext: n.distToNext,
           label: signLabel(step, labelsRef.current.sign),
+          stops: n.stops.map((st) => ({ coord: st.coord, color: KIND_COLOR[st.kind] })),
+          destination: n.route.geometry.coordinates[n.route.geometry.coordinates.length - 1],
           distLabel: labelsRef.current.dist(Math.max(10, Math.round(n.distToNext / 10) * 10)),
         });
         radarRef.current?.update(pos, dispHeading);
@@ -856,8 +889,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       if (n.following && drive) {
         // Derde persoon: laag achter de auto, die in het onderste deel van het beeld rijdt.
         const h = map.getContainer().clientHeight;
-        const pad = { top: Math.round(h * 0.42), bottom: 0, left: 0, right: 0 };
-        const key = `drive:${pad.top}`;
+        const pad = { top: Math.round(h * 0.42), bottom: 0, left: Math.round(n.insets.left ?? 0), right: 0 };
+        const key = `drive:${pad.top}:${pad.left}`;
         if (key !== padKey) {
           map.setPadding(pad);
           padKey = key;
@@ -867,17 +900,18 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         const z = clean ? (kmh > 80 ? 20.2 : kmh > 50 ? 20.5 : 20.8) : kmh > 80 ? 20.7 : kmh > 50 ? 21.0 : 21.3;
         camZoom += (z - camZoom) * (1 - Math.exp(-dt * (clean ? 0.8 : 1.2)));
         camPitch += ((clean ? 70 : 76) - camPitch) * (1 - Math.exp(-dt * (clean ? 1.4 : 2)));
-        map.jumpTo({ center: lanePos, bearing: dispHeading, zoom: camZoom, pitch: camPitch });
+        // Op een brug kijkt de camera mee omhoog (anders schiet de auto omhoog uit beeld).
+        map.jumpTo({ center: lanePos, bearing: dispHeading, zoom: camZoom, pitch: camPitch, elevation: driveRef.current!.carElevation() });
       } else if (n.following) {
         const h = map.getContainer().clientHeight;
         const visible = Math.max(200, h - n.insets.top - n.insets.bottom);
         const pad = {
           top: Math.round(n.insets.top + visible * 0.42),
           bottom: Math.round(n.insets.bottom + 10),
-          left: 0,
+          left: Math.round(n.insets.left ?? 0),
           right: 0,
         };
-        const key = `${pad.top}:${pad.bottom}`;
+        const key = `${pad.top}:${pad.bottom}:${pad.left}`;
         if (key !== padKey) {
           map.setPadding(pad);
           padKey = key;
@@ -914,7 +948,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       const worldId = mapTheme === "clean3d" ? (nightMode ? "clean-dark" : "clean") : nightMode ? "night" : "sunset";
       const d = mod.createDriveLayer(map, carRef.current, worldId);
       driveRef.current = d;
-      if (styleLoaded.current && !map.getLayer("drive-3d")) map.addLayer(d.layer);
+      if (styleLoaded.current && !map.getLayer("drive-3d")) {
+        map.addLayer(d.layer);
+        hideFlatBridges(map, true);
+      }
+      // Camera-middelpunt mag boven de grond (bruggen).
+      map.setCenterClampedToGround(false);
       // Breder beeldveld: meer "game", en de auto blijft goed zichtbaar.
       map.setVerticalFieldOfView(mapTheme === "clean3d" ? 52 : 58);
     });
@@ -924,9 +963,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       driveRef.current = null;
       if (d) {
         if (map.getLayer("drive-3d")) map.removeLayer("drive-3d");
+        hideFlatBridges(map, false);
         d.dispose();
       }
       map.setVerticalFieldOfView(36.87);
+      map.setCenterClampedToGround(true);
+      map.setCenterElevation(0);
     };
   }, [navActive, mapTheme, theme]);
 
@@ -1059,7 +1101,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     }
 
     // Stops: rond, in de kleur van de soort, met icoon. Je eigen stops donker.
-    stops.forEach((s, i) => {
+    // 3D rijden: stops en bestemming zijn lichtbakens in de 3D-laag, geen platte pins.
+    const driveNav = inNav && isDriveTheme(mapTheme);
+    (driveNav ? [] : stops).forEach((s, i) => {
       const selected = s.id === selectedId && !inNav;
       const color = KIND_COLOR[s.kind];
       if (s.ferryEnd) {
@@ -1103,7 +1147,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     if (start && !inNav) {
       add(el("h-4 w-4 rounded-full bg-white ring-[3.5px] ring-ink-800 shadow-md"), start);
     }
-    if (end) {
+    if (end && !driveNav) {
       add(el("drop-shadow-[0_3px_4px_rgba(0,0,0,0.3)]", END_PIN), end, { anchor: "bottom" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1278,7 +1322,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         </>
       )}
       {isDriveTheme(mapTheme) && nav && (
-        <div className="pointer-events-none fixed left-3 z-30" style={{ bottom: "calc(var(--sab) + 104px)" }}>
+        <div className="pointer-events-none fixed z-30" style={{ bottom: "var(--navb)", left: "var(--navl)" }}>
           <Radar
             ref={radarRef}
             // Opnieuw opbouwen bij wisselen tussen licht en donker (andere kaartstijl).

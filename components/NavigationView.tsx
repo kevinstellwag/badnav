@@ -1,5 +1,6 @@
 "use client";
 
+import { LANDSCAPE_QUERY } from "@/lib/useLandscape";
 import { tripStory } from "@/lib/story";
 import TrafficIcon from "./TrafficIcon";
 import {
@@ -79,7 +80,7 @@ interface Props {
   onToast: (msg: string) => void;
   onMapStyle: () => void;
   /** Meet de hoogte van de bovenste kaart en onderste balk voor de camera. */
-  onInsets: (insets: { top: number; bottom: number }) => void;
+  onInsets: (insets: { top: number; bottom: number; left?: number }) => void;
   /** Ruimte links onder die al bezet is (minimap in de rij-weergave), in px. */
   leftLift?: number;
   /** Versnelling van de simulatie en het aanpassen ervan (schuifbalk). */
@@ -140,16 +141,26 @@ export default function NavigationView({
 
   useEffect(() => {
     const measure = () => {
+      // Liggend staan de kaarten in een kolom links: dan houdt de camera links ruimte vrij, niet boven en onder.
+      if (window.matchMedia(LANDSCAPE_QUERY).matches) {
+        const right = topRef.current?.getBoundingClientRect().right ?? 0;
+        onInsets({ top: 12, bottom: 12, left: right + 12 });
+        return;
+      }
       const top = topRef.current?.getBoundingClientRect().bottom ?? 140;
       const b = bottomRef.current?.getBoundingClientRect();
       const bottom = b ? window.innerHeight - b.top : 110;
-      onInsets({ top, bottom });
+      onInsets({ top, bottom, left: 0 });
     };
     measure();
     const ro = new ResizeObserver(measure);
     if (topRef.current) ro.observe(topRef.current);
     if (bottomRef.current) ro.observe(bottomRef.current);
-    return () => ro.disconnect();
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, [onInsets, nav.arrived]);
 
   // Banner na een tijdje weg.
@@ -319,7 +330,7 @@ export default function NavigationView({
       {/* Bovenste navigatiekaart */}
       <div
         ref={topRef}
-        className="pointer-events-none fixed inset-x-0 top-0 z-40 mx-auto max-w-xl px-3"
+        className="pointer-events-none fixed inset-x-0 top-0 z-40 mx-auto max-w-xl px-3 ls:right-auto ls:mx-0 ls:max-h-[calc(100dvh-110px)] ls:w-[calc(var(--col)+var(--sal)+12px)] ls:overflow-y-auto ls:pl-[calc(var(--sal)+12px)] ls:pr-0"
         style={{ paddingTop: "calc(var(--sat) + 10px)" }}
       >
         <div className={`${card} overflow-hidden bg-[#0f3d30] text-white dark:bg-[#0d3328]`} aria-live="polite">
@@ -427,7 +438,7 @@ export default function NavigationView({
       </div>
 
       {/* Snelheid + limiet, links boven de balk */}
-      <div className="pointer-events-none fixed left-3 z-30 flex items-end gap-2" style={{ bottom: `calc(var(--sab) + ${104 + leftLift}px)` }}>
+      <div className="pointer-events-none fixed z-30 flex items-end gap-2" style={{ bottom: `calc(var(--navb) + ${leftLift}px)`, left: "var(--navl)" }}>
         <div
           className={`grid h-[58px] w-[58px] place-items-center rounded-full shadow-lg ring-1 ring-black/5 transition-colors ${
             over ? "bg-danger text-white" : "bg-white text-ink-900 dark:bg-ink-850 dark:text-ink-50 dark:ring-white/8"
@@ -451,7 +462,7 @@ export default function NavigationView({
       </div>
 
       {/* Rechts: overzicht, geluid, nooduitgang */}
-      <div className="fixed right-3 z-30 flex flex-col items-end gap-2.5" style={{ bottom: "calc(var(--sab) + 104px)" }}>
+      <div className="fixed z-30 flex flex-col items-end gap-2.5" style={{ bottom: "var(--navb)", right: "var(--navr)" }}>
         {menuOpen && (
           <div className={`${card} pop-in mb-1 w-60 overflow-hidden bg-white dark:bg-ink-850`}>
             <p className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-400">{t.nav.more}</p>
@@ -525,7 +536,11 @@ export default function NavigationView({
       )}
 
       {/* Onderste balk */}
-      <div ref={bottomRef} className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-xl px-3" style={{ paddingBottom: "calc(var(--sab) + 10px)" }}>
+      <div
+        ref={bottomRef}
+        className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-xl px-3 ls:right-auto ls:mx-0 ls:w-[calc(var(--col)+var(--sal)+12px)] ls:pl-[calc(var(--sal)+12px)] ls:pr-0"
+        style={{ paddingBottom: "calc(var(--sab) + 10px)" }}
+      >
         <div className={`${card} flex items-center gap-3 bg-white px-4 py-3 dark:bg-ink-850`}>
           <div className="min-w-0 flex-1">
             <p className="tnum text-[22px] font-bold leading-tight tracking-tight">{nav.eta != null ? dur(nav.eta) : "–"}</p>

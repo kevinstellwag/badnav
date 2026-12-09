@@ -63,6 +63,7 @@ import {
 } from "@/lib/types";
 import { THEME_VEHICLE, VEHICLES, type VehicleId } from "@/lib/vehicles";
 import { CARS, type CarId } from "@/lib/cars";
+import { landscapeColumnRight, useLandscape } from "@/lib/useLandscape";
 
 const MapView = dynamic(() => import("./MapView"), {
   ssr: false,
@@ -160,6 +161,15 @@ export default function App() {
   }, []);
 
   const [voice, setVoice] = useState(true);
+  // Liggend: panelen in een kolom links; de kaart houdt rekening met die kolom.
+  const landscape = useLandscape();
+  const [colRight, setColRight] = useState(0);
+  useEffect(() => {
+    const on = () => setColRight(landscapeColumnRight());
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, [landscape]);
   const nav = useNavigation({ plan, prefs, simulate, locale, units, speechLang, voice, onToast: flash });
 
   // Thema, voorkeuren (regio-afhankelijke standaard), stijl en simulatie laden.
@@ -1121,7 +1131,7 @@ export default function App() {
         selectedId={selected}
         onSelectStop={selectStop}
         onSelectSight={selectSight}
-        padding={{ top: panelBottom + 28, bottom: sheetH }}
+        padding={landscape ? { top: 28, bottom: 20, left: colRight } : { top: panelBottom + 28, bottom: sheetH }}
         labels={mapLabels}
         onUserPan={() => nav.setFollowing(false)}
         nav={

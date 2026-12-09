@@ -325,7 +325,11 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
   const showResults = active && (loading || results.length > 0 || failed || query.trim().length >= 3);
 
   return (
-    <div ref={wrapRef} className="pointer-events-none fixed inset-x-0 top-0 z-30 mx-auto max-w-xl px-3" style={{ paddingTop: "calc(var(--sat) + 10px)" }}>
+    <div
+      ref={wrapRef}
+      className="pointer-events-none fixed inset-x-0 top-0 z-30 mx-auto max-w-xl px-3 ls:right-auto ls:mx-0 ls:w-[calc(var(--col)+var(--sal)+12px)] ls:pl-[calc(var(--sal)+12px)] ls:pr-0"
+      style={{ paddingTop: "calc(var(--sat) + 10px)" }}
+    >
       <div ref={panelRef} className="surface pointer-events-auto rounded-[22px]">
         <div className="flex items-stretch">
           <div className="relative min-w-0 flex-1 py-1">

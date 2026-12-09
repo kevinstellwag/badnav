@@ -1,5 +1,6 @@
 "use client";
 
+import { useLandscape } from "@/lib/useLandscape";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type SheetSnap = "collapsed" | "half" | "open";
@@ -47,11 +48,13 @@ export default function BottomSheet({
     return () => window.removeEventListener("resize", onResize);
   }, [collapsedHeight, topInset]);
 
+  const landscape = useLandscape();
   const height = dragH ?? heights[snap];
 
   useEffect(() => {
-    if (dragH === null) onHeightChange?.(heights[snap]);
-  }, [snap, heights, dragH, onHeightChange]);
+    // Liggend staat het paneel opzij: dan neemt het onderaan geen ruimte in.
+    if (dragH === null) onHeightChange?.(landscape ? 0 : heights[snap]);
+  }, [snap, heights, dragH, onHeightChange, landscape]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -130,6 +133,22 @@ export default function BottomSheet({
       onSnapChange("half");
     }
   };
+
+  // Liggend: geen blad dat omhoog schuift, maar een vast paneel in de kolom links (onder het zoekveld).
+  if (landscape) {
+    return (
+      <section
+        className="fixed z-20 flex flex-col overflow-hidden rounded-[22px] bg-white shadow-[0_8px_30px_-10px_rgba(16,24,20,0.35)] ring-1 ring-black/5 dark:bg-ink-850 dark:ring-white/8"
+        style={{ top: topInset + 8, bottom: "calc(var(--sab) + 10px)", left: "calc(var(--sal) + 12px)", width: "var(--col)" }}
+        aria-label="ViaVia"
+      >
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4" style={{ paddingBottom: 16 }}>
+          {header}
+          {children}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section
