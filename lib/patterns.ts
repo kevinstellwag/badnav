@@ -15,40 +15,157 @@ function seeded(seed: number) {
   };
 }
 
-/** Lego-nop: cirkel met lichte rand boven en schaduw onder. */
-function stud(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, base: string, light: string, dark: string) {
-  ctx.fillStyle = dark;
+/* ===================================================================== Blokjes
+ * Bouwsteen-wereld van bovenaf. Alles in "noppen-maat": één nop per 16 px
+ * (op het scherm), zodat alle vlakken in hetzelfde raster lijken te liggen.
+ * Kleuren volgen de klassieke heldere bouwsteen-tinten.
+ */
+
+/** Nop-afstand in CSS-pixels. Klein genoeg voor detail, groot genoeg om op de telefoon te zien. */
+export const STUD = 16;
+
+/** Bouwsteen-kleuren: vlak (top), zijkant (donkerder) en glans (lichter). */
+export const BRICK = {
+  green: { top: "#4b9f4a", side: "#357a34", shine: "#7fc77e" },
+  lightGreen: { top: "#6cbc4b", side: "#4c9633", shine: "#a6e08a" },
+  darkGreen: { top: "#237841", side: "#16562d", shine: "#4fa66a" },
+  lime: { top: "#a5c832", side: "#7c9a1f", shine: "#d2ec72" },
+  tan: { top: "#e4cd9e", side: "#c2a874", shine: "#f7ead0" },
+  lightGrey: { top: "#a0a5a9", side: "#7d8286", shine: "#d3d7da" },
+  darkGrey: { top: "#6c6e68", side: "#4f514c", shine: "#9a9c96" },
+  blue: { top: "#0a5fc4", side: "#05438f", shine: "#5ea2ee" },
+  white: { top: "#f4f4f4", side: "#cfd2d4", shine: "#ffffff" },
+  red: { top: "#c91a09", side: "#8f1206", shine: "#f0604f" },
+  yellow: { top: "#f2cd37", side: "#c9a417", shine: "#fff0a0" },
+} as const;
+export type BrickColor = keyof typeof BRICK;
+
+/**
+ * Eén nop van bovenaf: slagschaduw naar rechtsonder, een zijkant (hoogte), een
+ * bovenvlak met zachte verloop-glans en een lichtrandje linksboven.
+ */
+function stud(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: { top: string; side: string; shine: string }) {
+  // Slagschaduw: twee lagen voor een zachte rand.
+  ctx.fillStyle = "rgba(0,0,0,0.16)";
   ctx.beginPath();
-  ctx.arc(x + r * 0.12, y + r * 0.16, r, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.28, y + r * 0.36, r * 1.08, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = base;
+  ctx.fillStyle = "rgba(0,0,0,0.14)";
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.16, y + r * 0.22, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = light;
-  ctx.lineWidth = r * 0.22;
+  // Zijkant van de nop (de cilinder).
+  ctx.fillStyle = c.side;
   ctx.beginPath();
-  ctx.arc(x, y, r * 0.72, Math.PI * 1.05, Math.PI * 1.7);
+  ctx.arc(x, y + r * 0.16, r, 0, Math.PI * 2);
+  ctx.fill();
+  // Bovenvlak met glans linksboven.
+  const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.1, x, y, r);
+  g.addColorStop(0, c.shine);
+  g.addColorStop(0.55, c.top);
+  g.addColorStop(1, c.top);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.9, 0, Math.PI * 2);
+  ctx.fill();
+  // Dun lichtrandje linksboven, donker randje rechtsonder.
+  ctx.lineWidth = Math.max(0.6, r * 0.12);
+  ctx.strokeStyle = "rgba(255,255,255,0.55)";
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.84, Math.PI * 0.95, Math.PI * 1.65);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(0,0,0,0.18)";
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.88, Math.PI * 0.05, Math.PI * 0.75);
   ctx.stroke();
 }
 
+/** Een grondplaat: effen kleur met een regelmatig raster noppen (naadloos herhaalbaar). */
+function baseplate(color: BrickColor, extra?: (ctx: CanvasRenderingContext2D, s: number) => void): { size: number; draw: Draw } {
+  return {
+    size: STUD * 2,
+    draw: (ctx, s) => {
+      const c = BRICK[color];
+      ctx.fillStyle = c.top;
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) stud(ctx, STUD * (i + 0.5), STUD * (j + 0.5), STUD * 0.3, c);
+      extra?.(ctx, s);
+    },
+  };
+}
+
+/**
+ * Bakstenen voor de blokjes (gebouwen). MapLibre legt hetzelfde patroon op dak en
+ * gevels. Daarom: noppen (van bovenaf zie je vooral daken, en die horen noppen te
+ * hebben) plus een lichte en donkere naad per laag, zodat de gevels als
+ * gestapelde stenen lezen als je schuin kijkt (navigatie).
+ */
+function bricks(color: BrickColor): { size: number; draw: Draw } {
+  return {
+    size: STUD * 2,
+    draw: (ctx, s) => {
+      const c = BRICK[color];
+      ctx.fillStyle = c.top;
+      ctx.fillRect(0, 0, s, s);
+      // Naden tussen de lagen: licht randje boven, donker randje onder.
+      for (let row = 0; row < 2; row++) {
+        const y = row * STUD;
+        ctx.fillStyle = "rgba(255,255,255,0.25)";
+        ctx.fillRect(0, y, s, 1);
+        ctx.fillStyle = "rgba(0,0,0,0.22)";
+        ctx.fillRect(0, y + STUD - 1.2, s, 1.2);
+      }
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) stud(ctx, STUD * (i + 0.5), STUD * (j + 0.5), STUD * 0.3, c);
+    },
+  };
+}
+
+/** Bos: donkergroene plaat met ronde boomkruinen (2×2 ronde stenen) in verspringend raster. */
+function trees(): { size: number; draw: Draw } {
+  return {
+    size: STUD * 2,
+    draw: (ctx, s) => {
+      const base = BRICK.darkGreen;
+      ctx.fillStyle = base.side;
+      ctx.fillRect(0, 0, s, s);
+      const crown = { top: "#2e8f4a", side: "#1a5e30", shine: "#6cc488" };
+      // Vier kruinen: midden + de hoeken (die samen naadloos een verspringend raster maken).
+      const pts: [number, number][] = [[s / 2, s / 2], [0, 0], [s, 0], [0, s], [s, s]];
+      for (const [x, y] of pts) {
+        stud(ctx, x, y, STUD * 0.62, crown);
+        // Kleine nop bovenop de kruin.
+        stud(ctx, x, y, STUD * 0.2, crown);
+      }
+    },
+  };
+}
+
 const PATTERNS: Record<string, { size: number; draw: Draw }> = {
-  "lego-green": {
-    size: 32,
-    draw: (ctx, s) => {
-      ctx.fillStyle = "#2e8b39";
-      ctx.fillRect(0, 0, s, s);
-      stud(ctx, s / 2, s / 2, s * 0.3, "#35994a", "#5cc06d", "#1f6b29");
-    },
-  },
-  "lego-blue": {
-    size: 32,
-    draw: (ctx, s) => {
-      ctx.fillStyle = "#0057a8";
-      ctx.fillRect(0, 0, s, s);
-      stud(ctx, s / 2, s / 2, s * 0.3, "#0a63bb", "#4b95dc", "#00437f");
-    },
-  },
+  /* --- Blokjes: grondplaten met noppen --- */
+  "brick-plate-green": baseplate("green"),
+  "brick-plate-lightgreen": baseplate("lightGreen"),
+  "brick-plate-lime": baseplate("lime"),
+  "brick-plate-tan": baseplate("tan"),
+  "brick-plate-grey": baseplate("lightGrey"),
+  "brick-plate-white": baseplate("white"),
+  // Water: blauw met noppen en een schuine glansstreep (glanzend plastic).
+  "brick-plate-blue": baseplate("blue", (ctx, s) => {
+    const g = ctx.createLinearGradient(0, s, s, 0);
+    g.addColorStop(0, "rgba(255,255,255,0)");
+    g.addColorStop(0.45, "rgba(255,255,255,0)");
+    g.addColorStop(0.5, "rgba(255,255,255,0.10)");
+    g.addColorStop(0.55, "rgba(255,255,255,0)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+  }),
+  "brick-trees": trees(),
+  /* --- Blokjes: bakstenen voor gebouwen --- */
+  "brick-wall-red": bricks("red"),
+  "brick-wall-yellow": bricks("yellow"),
+  "brick-wall-blue": bricks("blue"),
+  "brick-wall-white": bricks("white"),
+  "brick-wall-green": bricks("darkGreen"),
   "candy-sprinkles": {
     size: 96,
     draw: (ctx, s) => {
@@ -120,6 +237,25 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
 
 export function hasPattern(id: string) {
   return id in PATTERNS;
+}
+
+/**
+ * Alle patroonnamen die een stijl gebruikt (ook binnen expressies zoals "match").
+ * Nodig omdat MapLibre een achtergrondpatroon niet via "styleimagemissing" opvraagt:
+ * die moeten we vooraf toevoegen.
+ */
+export function patternsInStyle(layers: { paint?: unknown }[]): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") {
+      if (hasPattern(v)) out.add(v);
+    } else if (Array.isArray(v)) v.forEach(walk);
+  };
+  for (const l of layers) {
+    const paint = (l.paint ?? {}) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(paint)) if (k.endsWith("-pattern")) walk(v);
+  }
+  return [...out];
 }
 
 /** Tekent een patroon op 2× resolutie voor scherpe weergave. */

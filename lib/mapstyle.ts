@@ -52,6 +52,16 @@ interface Palette {
   centerLine?: string;
   /** Gloed rond grote wegen (Space). */
   roadGlow?: string;
+  /**
+   * Blokjes-thema: patronen per vlak (noppenplaten), bakstenen op de gebouwen,
+   * wegen als gladde tegels met naden, en gebouwhoogtes in hele stenen.
+   */
+  patterns?: Partial<Record<"residential" | "park" | "grass" | "wood" | "farmland" | "sand" | "ice", string>>;
+  extrusionPatterns?: string[];
+  blockyHeights?: boolean;
+  roadTiles?: boolean;
+  /** Halo-kleur voor waternamen (als die anders wegvalt). */
+  waterLabelHalo?: string;
   label: string;
   labelMajor: string;
   labelHalo: string;
@@ -165,38 +175,59 @@ const CANDY: Palette = {
   waterLabel: "#0b6f9e",
 };
 
+/**
+ * Blokjes: een bouwsteen-wereld van bovenaf. Groene grondplaat met noppen,
+ * grijze platen voor de bebouwing, blauw water, bomen als ronde stenen en
+ * gebouwen als gestapelde bakstenen in de klassieke heldere kleuren.
+ * Patronen: lib/patterns.ts.
+ */
 const LEGO: Palette = {
-  background: "#2e8b39",
-  backgroundPattern: "lego-green",
-  residential: "#349b40",
-  park: "#45a84f",
-  wood: "#237a2e",
-  grass: "#3c9e45",
-  farmland: "#8fb43a",
-  sand: "#f2cd37",
-  ice: "#ffffff",
-  wetland: "#2f8f6a",
-  water: "#0057a8",
-  waterPattern: "lego-blue",
-  waterway: "#0057a8",
-  building: "#c9c9c9",
-  buildingLine: "#9d9d9d",
-  extrusion: ["#c91a09", "#f2cd37", "#0055bf", "#f4f4f4", "#237841", "#fe8a18"],
+  background: "#4b9f4a",
+  backgroundPattern: "brick-plate-green",
+  residential: "#a0a5a9",
+  park: "#6cbc4b",
+  wood: "#237841",
+  grass: "#6cbc4b",
+  farmland: "#a5c832",
+  sand: "#e4cd9e",
+  ice: "#f4f4f4",
+  wetland: "#3e9c8c",
+  water: "#0a5fc4",
+  waterPattern: "brick-plate-blue",
+  waterway: "#0a5fc4",
+  patterns: {
+    residential: "brick-plate-grey",
+    park: "brick-plate-lightgreen",
+    grass: "brick-plate-lightgreen",
+    wood: "brick-trees",
+    farmland: "brick-plate-lime",
+    sand: "brick-plate-tan",
+    ice: "brick-plate-white",
+  },
+  // Plat gebouwvlak onder de blokjes: donker, zodat de voet van elk blokje een rand krijgt.
+  building: "#4f514c",
+  buildingLine: "#1b2a34",
+  extrusion: ["#c91a09", "#f2cd37", "#0a5fc4", "#f4f4f4", "#237841"],
+  extrusionPatterns: ["brick-wall-red", "brick-wall-yellow", "brick-wall-blue", "brick-wall-white", "brick-wall-green"],
   extrusionOpacity: 1,
-  motorway: "#6c6e68",
-  motorwayCase: "#3a3b38",
-  major: "#9ba19d",
-  majorCase: "#5e605b",
-  minor: "#a5aaa6",
-  minorCase: "#6c6e68",
-  service: "#b8bcb9",
-  rail: "#5b3a1e",
+  blockyHeights: true,
+  // Wegen: gladde tegels. Snelweg en hoofdwegen geel, middelgrote wegen wit, straten donkergrijs.
+  motorway: "#f2cd37",
+  motorwayCase: "#1b2a34",
+  major: "#f4f4f4",
+  majorCase: "#3f4240",
+  minor: "#6c6e68",
+  minorCase: "#2f312e",
+  service: "#8a8d88",
+  rail: "#582a12",
   boundary: "#f2cd37",
   centerLine: "#ffffff",
-  label: "#1b1b1b",
+  roadTiles: true,
+  label: "#1b2a34",
   labelMajor: "#000000",
   labelHalo: "#ffffff",
   waterLabel: "#ffffff",
+  waterLabelHalo: "#05438f",
   uppercasePlaces: true,
 };
 
@@ -287,7 +318,8 @@ export function routeColors(theme: MapTheme, dark: boolean): RouteColors {
     case "candy":
       return { line: "#e8174b", casing: "#ffffff", stripe: "#ffffff", traveled: "#e9b4c6", fastest: "#b98aa3", fastestCase: "#ffffff" };
     case "lego":
-      return { line: "#f2cd37", casing: "#1b1b1b", traveled: "#7d827e", fastest: "#e4e4e4", fastestCase: "#3a3b38" };
+      // Rood op zwart: valt op tegen groen, grijs, blauw en de gele snelwegen.
+      return { line: "#e3170a", casing: "#1b2a34", traveled: "#8a8d88", fastest: "#f4f4f4", fastestCase: "#3f4240" };
     case "zombie":
       return { line: "#c4001f", casing: "#1a0005", glow: "#ff1a3c", traveled: "#4d3d3d", fastest: "#5d6152", fastestCase: "#13140f" };
     case "space":
@@ -306,7 +338,16 @@ const z = (stops: [number, number][]): ExpressionSpecification =>
 
 const NAME: ExpressionSpecification = ["coalesce", ["get", "name:latin"], ["get", "name"]];
 
-function roadLayers(p: Palette, prefix: string, classes: string[], widths: [number, number][], fill: string, casing: string, minzoom = 0): LayerSpecification[] {
+function roadLayers(
+  p: Palette,
+  prefix: string,
+  classes: string[],
+  widths: [number, number][],
+  fill: string,
+  casing: string,
+  minzoom = 0,
+  opts: { center?: boolean } = {},
+): LayerSpecification[] {
   const filter = ["all", ["in", ["get", "class"], ["literal", classes]], ["!=", ["get", "brunnel"], "tunnel"]] as unknown as FilterSpecification;
   const caseWidths = widths.map(([zz, w]) => [zz, w * 1.6 + 1] as [number, number]);
   const layers: LayerSpecification[] = [
@@ -327,10 +368,35 @@ function roadLayers(p: Palette, prefix: string, classes: string[], widths: [numb
       "source-layer": "transportation",
       minzoom,
       filter,
-      layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": fill, "line-width": z(widths) },
+      // Tegels: korte naden in de weg (de rand eronder schemert door). Vanaf z15, anders te druk.
+      layout: { "line-cap": p.roadTiles ? "butt" : "round", "line-join": "round" },
+      paint: {
+        "line-color": fill,
+        "line-width": z(widths),
+        ...(p.roadTiles
+          ? { "line-dasharray": ["step", ["zoom"], ["literal", [1, 0]], 15, ["literal", [7, 0.18]]] as unknown as ExpressionSpecification }
+          : {}),
+      },
     },
   ];
+  if (p.roadTiles) {
+    // Glans op de tegels: een smalle lichte streep langs de bovenrand.
+    layers.push({
+      id: `${prefix}-shine`,
+      type: "line",
+      source: "openmaptiles",
+      "source-layer": "transportation",
+      minzoom: Math.max(minzoom, 13),
+      filter,
+      layout: { "line-cap": "butt", "line-join": "round" },
+      paint: {
+        "line-color": "#ffffff",
+        "line-opacity": 0.22,
+        "line-width": z(widths.map(([zz, w]) => [zz, Math.max(0.3, w * 0.18)] as [number, number])),
+        "line-offset": z(widths.map(([zz, w]) => [zz, -w * 0.3] as [number, number])),
+      },
+    });
+  }
   if (p.roadGlow && fill === p.major) {
     layers.unshift({
       id: `${prefix}-glow`,
@@ -343,7 +409,7 @@ function roadLayers(p: Palette, prefix: string, classes: string[], widths: [numb
       paint: { "line-color": p.roadGlow, "line-width": z(widths.map(([zz, w]) => [zz, w * 5] as [number, number])), "line-blur": z(widths.map(([zz, w]) => [zz, w * 3] as [number, number])), "line-opacity": 0.35 },
     });
   }
-  if (p.centerLine) {
+  if (p.centerLine && opts.center !== false) {
     layers.push({
       id: `${prefix}-center`,
       type: "line",
@@ -362,25 +428,50 @@ function roadLayers(p: Palette, prefix: string, classes: string[], widths: [numb
 
 export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
   const p = paletteFor(theme, dark);
-  const extrusionColor: ExpressionSpecification =
-    p.extrusion.length > 1
+  // Afwisselende kleuren per gebouw: ID en hoogte gemengd (sommige tegels hebben geen bruikbaar ID).
+  const pick = (list: string[]): ExpressionSpecification =>
+    list.length > 1
       ? ([
           "match",
-          ["%", ["round", ["coalesce", ["get", "render_height"], 8]], p.extrusion.length],
-          ...p.extrusion.slice(0, -1).flatMap((c, i) => [i, c]),
-          p.extrusion[p.extrusion.length - 1],
+          [
+            "%",
+            [
+              "round",
+              [
+                "abs",
+                [
+                  "+",
+                  ["to-number", ["coalesce", ["id"], 0], 0],
+                  ["*", 7, ["to-number", ["coalesce", ["get", "render_height"], 8], 8]],
+                  ["*", 3, ["to-number", ["coalesce", ["get", "render_min_height"], 0], 0]],
+                ],
+              ],
+            ],
+            list.length,
+          ],
+          ...list.slice(0, -1).flatMap((c, i) => [i, c]),
+          list[list.length - 1],
         ] as unknown as ExpressionSpecification)
-      : (p.extrusion[0] as unknown as ExpressionSpecification);
+      : (list[0] as unknown as ExpressionSpecification);
+  const extrusionColor = pick(p.extrusion);
+  const rawHeight: ExpressionSpecification = ["coalesce", ["get", "render_height"], 8] as unknown as ExpressionSpecification;
+  // Blokjes: hoogtes in hele stenen (4 m), laag gehouden (max. 6 stenen) zodat het speelgoed blijft.
+  const height: ExpressionSpecification = p.blockyHeights
+    ? (["*", 4, ["max", 1, ["min", 6, ["round", ["/", rawHeight, 4]]]]] as unknown as ExpressionSpecification)
+    : rawHeight;
 
-  const fillLandcover = (cls: string, color: string, minzoom = 0): LayerSpecification => ({
-    id: `landcover-${cls}`,
-    type: "fill",
-    source: "openmaptiles",
-    "source-layer": "landcover",
-    minzoom,
-    filter: ["==", ["get", "class"], cls] as unknown as FilterSpecification,
-    paint: { "fill-color": color, "fill-antialias": false },
-  });
+  const fillLandcover = (cls: keyof NonNullable<Palette["patterns"]> | "wetland", color: string, minzoom = 0): LayerSpecification => {
+    const pattern = cls !== "wetland" ? p.patterns?.[cls] : undefined;
+    return {
+      id: `landcover-${cls}`,
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "landcover",
+      minzoom,
+      filter: ["==", ["get", "class"], cls] as unknown as FilterSpecification,
+      paint: pattern ? { "fill-pattern": pattern, "fill-antialias": false } : { "fill-color": color, "fill-antialias": false },
+    };
+  };
 
   const placeText = (classes: string[], sizes: [number, number][], bold: boolean, minzoom: number, maxzoom = 24): LayerSpecification => ({
     id: `place-${classes[0]}`,
@@ -401,8 +492,9 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     paint: {
       "text-color": bold ? p.labelMajor : p.label,
       "text-halo-color": p.labelHalo,
-      "text-halo-width": 1.6,
-      "text-halo-blur": 0.5,
+      // Blokjes: dikke witte rand (als een naambordje), anders zacht.
+      "text-halo-width": p.roadTiles ? 2.4 : 1.6,
+      "text-halo-blur": p.roadTiles ? 0 : 0.5,
     },
   });
 
@@ -423,14 +515,17 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       "source-layer": "landuse",
       filter: ["in", ["get", "class"], ["literal", ["residential", "suburb", "neighbourhood"]]] as unknown as FilterSpecification,
       // Met een patroon (noppen, hagelslag, sterren) laten we de ondergrond doorschemeren.
-      paint: { "fill-color": p.residential, "fill-opacity": p.backgroundPattern ? 0.3 : 0.8 },
+      // Blokjes: een eigen grijze noppenplaat voor de bebouwing.
+      paint: p.patterns?.residential
+        ? { "fill-pattern": p.patterns.residential, "fill-antialias": false }
+        : { "fill-color": p.residential, "fill-opacity": p.backgroundPattern ? 0.3 : 0.8 },
     },
     {
       id: "park",
       type: "fill",
       source: "openmaptiles",
       "source-layer": "park",
-      paint: { "fill-color": p.park, "fill-opacity": 0.9 },
+      paint: p.patterns?.park ? { "fill-pattern": p.patterns.park, "fill-antialias": false } : { "fill-color": p.park, "fill-opacity": 0.9 },
     },
     {
       id: "water",
@@ -449,6 +544,19 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       layout: { "line-cap": "round" },
       paint: { "line-color": p.waterway, "line-width": z([[8, 0.5], [14, 2], [18, 6]]) },
     },
+    ...(theme === "lego"
+      ? ([
+          {
+            // Schaduw onder de blokjes (naar rechtsonder), zodat ze los van de plaat lijken te staan.
+            id: "building-shadow",
+            type: "fill",
+            source: "openmaptiles",
+            "source-layer": "building",
+            minzoom: 13.5,
+            paint: { "fill-color": "#000000", "fill-opacity": 0.22, "fill-translate": [3, 4], "fill-translate-anchor": "viewport" },
+          },
+        ] as LayerSpecification[])
+      : []),
     {
       id: "building",
       type: "fill",
@@ -467,9 +575,11 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       layout: { visibility: "none" },
       paint: {
         "fill-extrusion-color": extrusionColor,
-        "fill-extrusion-height": ["coalesce", ["get", "render_height"], 8] as unknown as ExpressionSpecification,
-        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification,
+        ...(p.extrusionPatterns ? { "fill-extrusion-pattern": pick(p.extrusionPatterns) } : {}),
+        "fill-extrusion-height": height,
+        "fill-extrusion-base": p.blockyHeights ? 0 : (["coalesce", ["get", "render_min_height"], 0] as unknown as ExpressionSpecification),
         "fill-extrusion-opacity": p.extrusionOpacity,
+        "fill-extrusion-vertical-gradient": true,
       },
     },
     {
@@ -493,7 +603,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     ...roadLayers(p, "road-minor", ["minor"], [[11, 0.4], [14, 2.2], [16, 5], [20, 18]], p.minor, p.minorCase, 11),
     ...roadLayers(p, "road-secondary", ["secondary", "tertiary"], [[8, 0.6], [12, 2], [16, 7], [20, 22]], p.major, p.majorCase, 8),
     ...roadLayers(p, "road-primary", ["primary", "trunk"], [[6, 0.6], [10, 1.8], [14, 5], [16, 9], [20, 26]], p.major, p.majorCase, 6),
-    ...roadLayers(p, "road-motorway", ["motorway"], [[5, 0.8], [10, 2.4], [14, 6], [16, 10], [20, 28]], p.motorway, p.motorwayCase, 5),
+    ...roadLayers(p, "road-motorway", ["motorway"], [[5, 0.8], [10, 2.4], [14, 6], [16, 10], [20, 28]], p.motorway, p.motorwayCase, 5, { center: !p.roadTiles }),
     {
       id: "water-name",
       type: "symbol",
@@ -507,7 +617,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
         "symbol-placement": "point",
         "text-max-width": 7,
       },
-      paint: { "text-color": p.waterLabel, "text-halo-color": p.labelHalo, "text-halo-width": 1.2 },
+      paint: { "text-color": p.waterLabel, "text-halo-color": p.waterLabelHalo ?? p.labelHalo, "text-halo-width": 1.2 },
     },
     {
       id: "road-name",

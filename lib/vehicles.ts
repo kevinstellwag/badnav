@@ -20,6 +20,16 @@ export const THEME_VEHICLE: Record<MapTheme, VehicleId> = {
 const shadow = `<ellipse cx="32" cy="35" rx="17" ry="26" fill="#000" opacity=".22"/>`;
 const wheel = (x: number, y: number, fill = "#1b1b1b") => `<rect x="${x}" y="${y}" width="8" height="13" rx="2.5" fill="${fill}"/>`;
 
+/** Een nop (van bovenaf) voor de blokauto: schaduw, zijkant, bovenvlak en glans. */
+const legoStud = (x: number, y: number, top: string, side: string, r: number) =>
+  `<circle cx="${x + 0.5}" cy="${y + 0.9}" r="${r}" fill="${side}"/>` +
+  `<circle cx="${x}" cy="${y}" r="${r * 0.92}" fill="${top}"/>` +
+  `<path d="M${x - r * 0.62} ${y - r * 0.1} A ${r * 0.66} ${r * 0.66} 0 0 1 ${x + r * 0.1} ${y - r * 0.64}" stroke="#fff" stroke-opacity=".6" stroke-width="${r * 0.22}" fill="none" stroke-linecap="round"/>`;
+/** Wiel voor de blokauto: zwart met profielstreepjes en een grijze naaf-rand. */
+const legoWheel = (x: number, y: number) =>
+  `<rect x="${x}" y="${y}" width="10" height="14" rx="2" fill="#1b2a34"/>` +
+  `<path d="M${x + 1.5} ${y + 3} H${x + 8.5} M${x + 1.5} ${y + 7} H${x + 8.5} M${x + 1.5} ${y + 11} H${x + 8.5}" stroke="#4f514c" stroke-width="1.2"/>`;
+
 const SVG: Record<VehicleId, string> = {
   /* Navigatiepuck: wit met ViaVia-groen. */
   arrow: `
@@ -58,21 +68,31 @@ const SVG: Record<VehicleId, string> = {
     <path d="M32 14 q3 -5 6 -6" stroke="#2e7d32" stroke-width="1.6" fill="none"/>
     <circle cx="32" cy="15" r="4.2" fill="#e8174b"/><circle cx="30.6" cy="13.6" r="1.2" fill="#ffffff" opacity=".8"/>`,
 
-  /* Rode Lego-auto met noppen en een geel poppetje. */
+  /*
+   * Blokauto: van bouwstenen gemaakt, van bovenaf. Rode bodemplaat met een donkere
+   * zijkant (dikte), zwarte wielen met profiel, een gladde motorkap met gele lampjes,
+   * een blauwe voorruit, stuur en stoel, en achterop noppen. Een wit randje houdt
+   * hem zichtbaar op de rode route.
+   */
   lego: `
-    ${shadow}
-    ${wheel(12, 12, "#1b1b1b")}${wheel(44, 12, "#1b1b1b")}${wheel(12, 42, "#1b1b1b")}${wheel(44, 42, "#1b1b1b")}
-    <rect x="16" y="7" width="32" height="52" rx="3.5" fill="#c91a09" stroke="#6e0d04" stroke-width="2"/>
-    <rect x="19" y="10" width="5" height="3" rx="1" fill="#f2cd37"/><rect x="40" y="10" width="5" height="3" rx="1" fill="#f2cd37"/>
-    <rect x="19" y="15" width="26" height="8" rx="1.5" fill="#9fd3ea" opacity=".9" stroke="#6e0d04" stroke-width="1.2"/>
-    <circle cx="32" cy="29.5" r="5.2" fill="#f2cd37" stroke="#8a6d00" stroke-width="1.2"/>
-    <circle cx="32" cy="29.5" r="2.1" fill="#e2b92b"/>
-    <g fill="#d82b17" stroke="#6e0d04" stroke-width="1.2">
-      <circle cx="25.5" cy="39" r="3.4"/><circle cx="38.5" cy="39" r="3.4"/>
-      <circle cx="25.5" cy="46.5" r="3.4"/><circle cx="38.5" cy="46.5" r="3.4"/>
-      <circle cx="25.5" cy="54" r="3.4"/><circle cx="38.5" cy="54" r="3.4"/>
+    <rect x="15" y="9" width="38" height="54" rx="3" fill="#000" opacity=".25"/>
+    <g fill="#fff">
+      <rect x="7.6" y="9.6" width="12.8" height="16.8" rx="3"/><rect x="43.6" y="9.6" width="12.8" height="16.8" rx="3"/>
+      <rect x="7.6" y="39.6" width="12.8" height="16.8" rx="3"/><rect x="43.6" y="39.6" width="12.8" height="16.8" rx="3"/>
+      <rect x="13.4" y="3.4" width="37.2" height="58.2" rx="3.5"/>
     </g>
-    <g fill="#ffffff" opacity=".35"><circle cx="24.6" cy="38" r="1"/><circle cx="37.6" cy="38" r="1"/><circle cx="24.6" cy="45.5" r="1"/><circle cx="37.6" cy="45.5" r="1"/><circle cx="24.6" cy="53" r="1"/><circle cx="37.6" cy="53" r="1"/></g>`,
+    ${legoWheel(9, 11)}${legoWheel(45, 11)}${legoWheel(9, 41)}${legoWheel(45, 41)}
+    <rect x="15" y="5" width="34" height="55" rx="2.5" fill="#8f1206"/>
+    <rect x="15" y="5" width="32.5" height="53" rx="2.5" fill="#c91a09"/>
+    <rect x="15.8" y="5.8" width="31" height="1.2" rx=".6" fill="#f0604f"/>
+    <rect x="18" y="8" width="27" height="9" rx="1.5" fill="#d42a17" stroke="#8f1206" stroke-width=".8"/>
+    ${legoStud(21, 12.5, "#f2cd37", "#c9a417", 2.6)}${legoStud(42, 12.5, "#f2cd37", "#c9a417", 2.6)}
+    <path d="M18 19.5 H45 L43 26 H20 Z" fill="#7cc4f0" stroke="#05438f" stroke-width=".9" stroke-linejoin="round"/>
+    <path d="M21 20.6 H29 L28 22.4 H21.5 Z" fill="#ffffff" opacity=".7"/>
+    <rect x="18" y="28" width="27" height="13" rx="1.5" fill="#4f514c"/>
+    <circle cx="31.5" cy="31.5" r="3.4" fill="none" stroke="#1b2a34" stroke-width="1.6"/>
+    <rect x="26" y="35" width="11" height="5" rx="1" fill="#1b2a34"/>
+    ${[46, 53].map((y) => [21.5, 31.5, 41.5].map((x) => legoStud(x, y, "#c91a09", "#8f1206", 3.1)).join("")).join("")}`,
 
   /* Roestige zombie-auto met gebarsten ruit, slijm en een hand. */
   zombie: `
