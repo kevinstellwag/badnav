@@ -10,7 +10,7 @@ import { maneuverArrow, type RouteTracker } from "@/lib/navigation";
 import type { NavAnchor } from "@/hooks/useNavigation";
 import { loadExplored, onExploredChange } from "@/lib/explore";
 import { buildStyle, FALLBACK_STYLES, routeColors, type MapTheme } from "@/lib/mapstyle";
-import { hasPattern, renderPattern } from "@/lib/patterns";
+import { hasPattern, patternsInStyle, renderPattern } from "@/lib/patterns";
 import type { LngLat, Plan, RouteResult, Stop, TrafficEvent, TrafficHit, TrafficKind } from "@/lib/types";
 import { hitSegments } from "@/lib/traffic";
 import { vehicleSvg, type VehicleId } from "@/lib/vehicles";
@@ -113,6 +113,20 @@ function kindSvg(kind: Stop["kind"], size: number) {
 }
 
 /** Bestemmingspin: rode druppel met witte stip. */
+/**
+ * Blokjes-thema: een marker als 1×1-bouwsteen van bovenaf. Vierkant met afgeronde
+ * hoekjes, een donkere onderrand (dikte), en een nop in het midden waar het icoon op staat.
+ */
+function brickPin(color: string, size: number, inner: string, round = false) {
+  const r = round ? "50%" : `${Math.round(size * 0.16)}px`;
+  return `<div style="width:${size}px;height:${size}px;border-radius:${r};background:${color};display:grid;place-items:center;
+    border:1.5px solid rgba(0,0,0,.45);
+    box-shadow:inset 0 -${Math.max(2, Math.round(size * 0.1))}px 0 rgba(0,0,0,.28),inset 0 1.5px 0 rgba(255,255,255,.45),0 3px 0 rgba(0,0,0,.35),0 5px 10px rgba(0,0,0,.25)">
+    <div style="width:68%;height:68%;border-radius:50%;display:grid;place-items:center;
+      background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.55),rgba(255,255,255,0) 58%),${color};
+      box-shadow:0 1.5px 0 rgba(0,0,0,.35),inset 0 -1px 0 rgba(0,0,0,.18)">${inner}</div></div>`;
+}
+
 const END_PIN = `<svg width="30" height="38" viewBox="0 0 30 38" aria-hidden="true">
   <path d="M15 37c0 0 13-13.6 13-22.5C28 7 22.2 1.5 15 1.5S2 7 2 14.5C2 23.4 15 37 15 37z" fill="#d93025" stroke="#ffffff" stroke-width="2.5"/>
   <circle cx="15" cy="14.5" r="5" fill="#ffffff"/>
@@ -487,6 +501,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     });
     map.touchZoomRotate.disableRotation();
     mapRef.current = map;
+    // Alleen voor testen: kaart bereikbaar maken met localStorage "dsr-debug" = "1".
+    try {
+      if (localStorage.getItem("dsr-debug") === "1") (window as unknown as { __map: maplibregl.Map }).__map = map;
+    } catch {}
 
     styleTimer.current = setTimeout(() => {
       if (!styleLoaded.current && styleIdx.current === 0) applyStyle(themeRef.current, 1);
@@ -500,6 +518,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     });
 
     map.on("style.load", () => {
+      // Patronen die de stijl gebruikt meteen toevoegen. Een achtergrondpatroon vraagt
+      // MapLibre niet op via "styleimagemissing"; zonder dit bleef de ondergrond leeg.
+      for (const id of patternsInStyle(map.getStyle().layers ?? [])) {
+        if (map.hasImage(id)) continue;
+        const img = renderPattern(id);
+        if (img) map.addImage(id, img, { pixelRatio: 2 });
+      }
       styleLoaded.current = true;
       if (styleTimer.current) clearTimeout(styleTimer.current);
       addLayers();
@@ -809,6 +834,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     };
 
     const inNav = !!navStops;
+    // Blokjes-thema: markers als bouwsteentjes.
+    const bricky = mapTheme === "lego";
     const stops = navStops ?? plan?.stops ?? [];
 
     // Je eigen voertuig op je locatie (buiten de navigatie, noorden boven).
@@ -822,7 +849,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         // Een ruimer klikvlak om de stip, zodat hij op de telefoon goed te raken is.
         const dot = el(
           "grid h-7 w-7 cursor-pointer place-items-center",
-          `<span class="block h-3.5 w-3.5 rounded-full ring-[2.5px] ring-white shadow-[0_1px_3px_rgba(0,0,0,0.35)]" style="background:${KIND_COLOR[sight.kind]}"></span>`,
+          bricky
+            ? brickPin(KIND_COLOR[sight.kind], 17, "", true)
+            : `<span class="block h-3.5 w-3.5 rounded-full ring-[2.5px] ring-white shadow-[0_1px_3px_rgba(0,0,0,0.35)]" style="background:${KIND_COLOR[sight.kind]}"></span>`,
         );
         dot.title = sight.name;
         dot.setAttribute("role", "button");
@@ -882,7 +911,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       const size = selected ? 38 : 32;
       const pin = el(
         "pop-in cursor-pointer transition-transform",
-        `<div class="grid place-items-center rounded-full ring-[2.5px] ring-white shadow-[0_3px_10px_rgba(0,0,0,0.35)]" style="width:${size}px;height:${size}px;background:${color}">${kindSvg(s.kind, selected ? 19 : 16)}</div>`,
+        bricky
+          ? brickPin(color, size + 2, kindSvg(s.kind, selected ? 16 : 14))
+          : `<div class="grid place-items-center rounded-full ring-[2.5px] ring-white shadow-[0_3px_10px_rgba(0,0,0,0.35)]" style="width:${size}px;height:${size}px;background:${color}">${kindSvg(s.kind, selected ? 19 : 16)}</div>`,
       );
       (pin.firstElementChild as HTMLElement).style.animationDelay = `${100 + i * 70}ms`;
       pin.setAttribute("role", "button");
@@ -917,7 +948,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       add(el("drop-shadow-[0_3px_4px_rgba(0,0,0,0.3)]", END_PIN), end, { anchor: "bottom" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, start, end, pointsKey, userLocation, selectedId, onSelectStop, onSelectSight, navStops, vehicle, labels]);
+  }, [plan, start, end, pointsKey, userLocation, selectedId, onSelectStop, onSelectSight, navStops, vehicle, labels, mapTheme]);
 
   /* ------------------------------------------------- Explore: de mist */
   useEffect(() => {

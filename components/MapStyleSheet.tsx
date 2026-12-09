@@ -26,7 +26,8 @@ function Preview({ theme, dark }: { theme: MapTheme; dark: boolean }) {
     theme === "candy"
       ? `radial-gradient(circle at 20% 30%, #ff6fae 0 1.5px, transparent 2px), radial-gradient(circle at 70% 60%, #7fd8ff 0 1.5px, transparent 2px), radial-gradient(circle at 45% 80%, #ffd84d 0 1.5px, transparent 2px), ${p.background}`
       : theme === "lego"
-        ? `radial-gradient(circle, #3a9e48 0 3px, transparent 3.5px) 0 0/12px 12px, ${p.background}`
+        ? // Noppen: glans, bovenvlak, zijkant en schaduw, net als de echte kaart.
+          `radial-gradient(circle at 42% 38%, #a6e08a 0 0.8px, #4b9f4a 1.6px 3.1px, #2f6e2e 3.5px 3.9px, rgba(0,0,0,.18) 4.3px, transparent 4.8px) 0 0/12px 12px, ${p.background}`
         : theme === "space"
           ? `radial-gradient(circle at 15% 20%, #fff 0 1px, transparent 1.5px), radial-gradient(circle at 80% 35%, #9fc4ff 0 1px, transparent 1.5px), radial-gradient(circle at 60% 75%, #fff 0 0.8px, transparent 1.3px), radial-gradient(circle at 30% 65%, #fff 0 0.8px, transparent 1.3px), ${p.background}`
           : p.background;
