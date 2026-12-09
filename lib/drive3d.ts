@@ -90,17 +90,17 @@ function disposeTree(root: THREE.Object3D) {
 }
 
 /** Avondlucht als omgevingsbeeld (equirectangulair): oranje boven, gloed aan de horizon, warme grond. */
-function skyTexture() {
+function skyTexture(cols: string[]) {
   const c = document.createElement("canvas");
   c.width = 256;
   c.height = 128;
   const ctx = c.getContext("2d")!;
   const g = ctx.createLinearGradient(0, 0, 0, 128);
-  g.addColorStop(0, "#c9773f");
-  g.addColorStop(0.42, "#f4b56c");
-  g.addColorStop(0.5, "#ffe1a8");
-  g.addColorStop(0.53, "#8a7656");
-  g.addColorStop(1, "#4d4030");
+  g.addColorStop(0, cols[0]);
+  g.addColorStop(0.42, cols[1]);
+  g.addColorStop(0.5, cols[2]);
+  g.addColorStop(0.53, cols[3]);
+  g.addColorStop(1, cols[4]);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 256, 128);
   // Lage zon (een felle vlek op de horizon).
@@ -344,6 +344,8 @@ export class CarPhysics {
   v = 0; a = 0; yaw = 0;
   s = 0; spin = 0; steer = 0; still = 0; brake = 0;
   private lastX: number | null = null;
+  /** shake: motor/wegdek-trilling, bumps: hobbels (1 = Avondstad, lager = rustiger). */
+  constructor(private shakeK = 1, private bumpK = 1) {}
   private lastY = 0;
   private lastH = 0;
 
@@ -359,7 +361,7 @@ export class CarPhysics {
     const vPrev = this.v;
     this.v += (Math.min(vNow, 60) - this.v) * (1 - Math.exp(-dt * 6));
     const aNow = dt > 0 ? (this.v - vPrev) / dt : 0;
-    this.a += (Math.max(-9, Math.min(6, aNow)) - this.a) * (1 - Math.exp(-dt * 4));
+    this.a += (Math.max(-9, Math.min(6, aNow)) - this.a) * (1 - Math.exp(-dt * 2.5));
     let dh = heading - this.lastH;
     dh = ((dh + 540) % 360) - 180;
     const yawNow = dt > 0 ? (dh * Math.PI) / 180 / dt : 0;
@@ -375,7 +377,7 @@ export class CarPhysics {
     this.steer += (steerT - this.steer) * (1 - Math.exp(-dt * 8));
 
     // Wegdek onder elk wiel.
-    const rh = (wy: number, side: number) => roadHeight(this.s + wy, side);
+    const rh = (wy: number, side: number) => roadHeight(this.s + wy, side) * this.bumpK;
     const fl = rh(spec.axles[1], -1), fr = rh(spec.axles[1], 1), rl = rh(spec.axles[0], -1), rr = rh(spec.axles[0], 1);
 
     // Doelstanden: duiken bij remmen, hurken bij optrekken, hellen in bochten, plus het wegdek.
@@ -406,10 +408,11 @@ export class CarPhysics {
     }
 
     // Remlichten: feller bij afremmen.
-    this.brake += ((this.a < -0.7 || this.still > 0.3 ? 1 : 0) - this.brake) * (1 - Math.exp(-dt * 10));
+    // Alleen bij echt afremmen (geen geflikker door kleine schommelingen) en bij stilstand.
+    this.brake += ((this.a < -1.4 || this.still > 0.4 ? 1 : 0) - this.brake) * (1 - Math.exp(-dt * 8));
 
     // Motor en wegdek laten de carrosserie fijn trillen (sneller rijden = meer geroezemoes).
-    const buzz = 0.0012 + Math.min(0.0022, this.v * 0.00012);
+    const buzz = (0.0012 + Math.min(0.0022, this.v * 0.00012)) * this.shakeK;
     const shakeZ = buzz * (Math.sin(t * 2 * Math.PI * 29) + 0.6 * Math.sin(t * 2 * Math.PI * 47 + 1.3));
     const shakeR = buzz * 0.9 * Math.sin(t * 2 * Math.PI * 23 + 0.4);
 
@@ -455,17 +458,45 @@ interface Placement {
   shadows: THREE.Matrix4[];
 }
 
-export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
+/**
+ * Werelden: "sunset" (Avondstad: game-sfeer, veel details) en "clean" (Strak:
+ * rustig, effen, alleen wat helpt bij het navigeren).
+ */
+export type DriveWorld = "sunset" | "clean";
+const WORLDS = {
+  sunset: {
+    hemi: [0xffe2b8, 0x5a4630, 1.6], sun: [0xffc27a, 2.2, -0.8, -0.6, 0.7],
+    palms: true, utility: true, bushes: true, cones: true, sunDisc: true,
+    lamp: { pole: 0x3b4450, head: 0xffd58a, headLit: true },
+    trees: "lowpoly" as const, treeChance: 0.65,
+    sign: "game" as const,
+    shake: 1, bumps: 1,
+    sky: ["#c9773f", "#f4b56c", "#ffe1a8", "#8a7656", "#4d4030"], envIntensity: 0.35,
+  },
+  clean: {
+    hemi: [0xffffff, 0xe2ddd3, 2.6], sun: [0xfffaf0, 2.1, -0.5, -0.7, 1.0],
+    palms: false, utility: false, bushes: false, cones: false, sunDisc: false,
+    lamp: { pole: 0xb6bbc1, head: 0xe9ecef, headLit: false },
+    trees: "round" as const, treeChance: 0.42,
+    sign: "card" as const,
+    // Rustig: nauwelijks trillen en hobbels, het blijft wel een auto met vering.
+    shake: 0.15, bumps: 0.3,
+    sky: ["#8fbfe9", "#cfe3f5", "#f4f8fb", "#c9c6bf", "#9b978f"], envIntensity: 0.45,
+  },
+};
+
+export function createDriveLayer(map: MLMap, carId: CarId = "sedan", worldId: DriveWorld = "sunset") {
+  const W = WORLDS[worldId];
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
   let renderer: THREE.WebGLRenderer | null = null;
 
-  // Licht: warm, laag zonlicht van linksachter plus een zachte hemel.
-  const hemi = new THREE.HemisphereLight(0xffe2b8, 0x5a4630, 1.6);
+  // Licht: per wereld (warm en laag bij Avondstad, helder en zacht bij Strak).
+  const hemi = new THREE.HemisphereLight(W.hemi[0], W.hemi[1], W.hemi[2]);
   hemi.position.set(0, 0, 1);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffc27a, 2.2);
-  sun.position.set(-0.8, -0.6, 0.7);
+  const sun = new THREE.DirectionalLight(W.sun[0], W.sun[1]);
+  sun.position.set(W.sun[2], W.sun[3], W.sun[4]);
   scene.add(sun);
 
   // Wereld-groep (alles wat stilstaat), verschoven t.o.v. de auto.
@@ -475,35 +506,45 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
   // Je auto (verwisselbaar) met vering.
   let car = buildVehicle(CAR_SPECS[carId] ?? CAR_SPECS.sedan);
   scene.add(car.root);
-  let physics = new CarPhysics();
+  let physics = new CarPhysics(W.shake, W.bumps);
   const setCar = (id: CarId) => {
     if (car.spec === CAR_SPECS[id]) return;
     scene.remove(car.root);
     disposeTree(car.root);
     car = buildVehicle(CAR_SPECS[id] ?? CAR_SPECS.sedan);
     scene.add(car.root);
-    physics = new CarPhysics();
+    physics = new CarPhysics(W.shake, W.bumps);
   };
 
   const MAX = 420;
-  const dark = new THREE.MeshLambertMaterial({ color: 0x3b4450 });
-  // Lantaarnpaal: paal, arm naar de weg, lampkap die warm brandt.
-  const lampPole = new THREE.InstancedMesh(pole(0.08, 0.12, 7.6), dark, MAX);
-  const armG = new THREE.BoxGeometry(2.0, 0.09, 0.09);
+  const dark = new THREE.MeshLambertMaterial({ color: W.lamp.pole });
+  // Lantaarnpaal: paal, arm naar de weg, lampkap (brandt bij Avondstad; Strak: slank en modern).
+  const slim = worldId === "clean";
+  const lampPole = new THREE.InstancedMesh(slim ? pole(0.05, 0.08, 7.8, 12) : pole(0.08, 0.12, 7.6), dark, MAX);
+  const armG = slim ? new THREE.CylinderGeometry(0.035, 0.035, 2.0, 8).rotateZ(Math.PI / 2) : new THREE.BoxGeometry(2.0, 0.09, 0.09);
   armG.translate(1.0, 0, 7.5);
   const lampArm = new THREE.InstancedMesh(armG, dark, MAX);
-  const headG = new THREE.BoxGeometry(0.7, 0.32, 0.14);
+  const headG = slim ? new THREE.BoxGeometry(0.8, 0.22, 0.07) : new THREE.BoxGeometry(0.7, 0.32, 0.14);
   headG.translate(1.9, 0, 7.42);
-  const lampHead = new THREE.InstancedMesh(headG, new THREE.MeshBasicMaterial({ color: 0xffd58a }), MAX);
+  const lampHead = new THREE.InstancedMesh(
+    headG,
+    W.lamp.headLit ? new THREE.MeshBasicMaterial({ color: W.lamp.head }) : new THREE.MeshLambertMaterial({ color: W.lamp.head }),
+    MAX,
+  );
   // Palm: slanke stam en kruin.
   const palmTrunk = new THREE.InstancedMesh(pole(0.16, 0.26, 9.5, 7), new THREE.MeshLambertMaterial({ color: 0x7a6248 }), MAX);
   const palmTop = new THREE.InstancedMesh(palmCrown(), new THREE.MeshLambertMaterial({ color: 0x4f7a32, flatShading: true }), MAX);
   // Loofboom: stam en een hoekige kruin (low-poly, zoals vroeger).
-  const treeTrunk = new THREE.InstancedMesh(pole(0.18, 0.28, 3.4, 6), new THREE.MeshLambertMaterial({ color: 0x5d4632 }), MAX);
-  const crownG = new THREE.IcosahedronGeometry(2.6, 0);
-  crownG.scale(1, 1, 0.85);
-  crownG.translate(0, 0, 4.6);
-  const treeTop = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), MAX);
+  // Loofboom: hoekig low-poly (Avondstad) of een gladde, ronde kruin (Strak).
+  const treeTrunk = new THREE.InstancedMesh(
+    W.trees === "round" ? pole(0.12, 0.17, 3.6, 10) : pole(0.18, 0.28, 3.4, 6),
+    new THREE.MeshLambertMaterial({ color: W.trees === "round" ? 0x8a7a68 : 0x5d4632 }),
+    MAX,
+  );
+  const crownG = W.trees === "round" ? new THREE.SphereGeometry(2.3, 20, 14) : new THREE.IcosahedronGeometry(2.6, 0);
+  crownG.scale(1, 1, W.trees === "round" ? 1.05 : 0.85);
+  crownG.translate(0, 0, W.trees === "round" ? 5.2 : 4.6);
+  const treeTop = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: W.trees !== "round" }), MAX);
   // Schaduwvlekken onder bomen en palen.
   const shadowMesh = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(1, 1),
@@ -554,12 +595,13 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
     new THREE.MeshBasicMaterial({ map: glowTexture("255,214,150"), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }),
   );
   sunMesh.rotation.order = "ZXY";
+  sunMesh.visible = W.sunDisc;
   scene.add(sunMesh);
 
   // Verkeerslichten bij afslagen en de zwevende pijl met tekst.
   const lights = new THREE.Group();
   world.add(lights);
-  const sign = buildSign();
+  const sign = W.sign === "card" ? buildCardSign() : buildSign();
   world.add(sign.group);
 
   /* ---------------------------------------------- coördinaten */
@@ -667,8 +709,8 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
     };
 
     const out: Placement = { poles: [], bushes: [], lamps: [], palms: [], trees: [], shadows: [] };
-    // Elektriciteitspalen om de 46 m aan de linkerkant, met draden ertussen.
-    for (let k = Math.ceil(from / 46); k * 46 <= to && out.poles.length < MAX; k++) {
+    // Elektriciteitspalen om de 46 m aan de linkerkant, met draden ertussen (alleen Avondstad).
+    for (let k = Math.ceil(from / 46); W.utility && k * 46 <= to && out.poles.length < MAX; k++) {
       const d = k * 46 + 11;
       if (turns.some((t) => Math.abs(t - d) < 15)) continue;
       const p = pointAt(d);
@@ -682,7 +724,7 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
       out.shadows.push(new THREE.Matrix4().makeScale(1, 1, 1).setPosition(x, y, 0.04));
     }
     // Struiken langs de rand, om de 9 m met toeval.
-    for (let k = Math.ceil(from / 9); k * 9 <= to && out.bushes.length < MAX; k++) {
+    for (let k = Math.ceil(from / 9); W.bushes && k * 9 <= to && out.bushes.length < MAX; k++) {
       for (const side of [-1, 1]) {
         const rnd = seeded(k * 104729 + (side > 0 ? 5 : 11));
         if (rnd() < 0.62) continue;
@@ -717,7 +759,7 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
     for (let k = Math.ceil(from / 19); k * 19 <= to; k++) {
       for (const side of [-1, 1]) {
         const rnd = seeded(k * 7919 + (side > 0 ? 17 : 3));
-        if (rnd() < 0.35) continue;
+        if (rnd() > W.treeChance) continue;
         const d = k * 19 + (rnd() - 0.5) * 8;
         if (turns.some((t) => Math.abs(t - d) < 16)) continue;
         const p = pointAt(d);
@@ -727,7 +769,7 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
         if (!free(x, y, 4)) continue;
         const rot = rnd() * Math.PI * 2;
         const s = 0.85 + rnd() * 0.4;
-        if (rnd() < 0.45) {
+        if (W.palms && rnd() < 0.45) {
           if (out.palms.length >= MAX) continue;
           const lean = (rnd() - 0.5) * 0.12;
           const trunk = new THREE.Matrix4().makeRotationZ(rot).multiply(tmpM.makeRotationX(lean)).scale(new THREE.Vector3(s, s, s)).setPosition(x, y, 0);
@@ -738,7 +780,10 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
         } else {
           if (out.trees.length >= MAX) continue;
           const m = new THREE.Matrix4().makeRotationZ(rot).scale(new THREE.Vector3(s, s, s)).setPosition(x, y, 0);
-          const color = new THREE.Color().setHSL(0.24 + rnd() * 0.06, 0.45 + rnd() * 0.15, 0.24 + rnd() * 0.08);
+          const color =
+            W.trees === "round"
+              ? new THREE.Color().setHSL(0.27 + rnd() * 0.04, 0.32 + rnd() * 0.1, 0.5 + rnd() * 0.08) // zacht, licht groen
+              : new THREE.Color().setHSL(0.24 + rnd() * 0.06, 0.45 + rnd() * 0.15, 0.24 + rnd() * 0.08);
           out.trees.push({ trunk: m, crown: m, color });
           out.shadows.push(new THREE.Matrix4().makeScale(6.5 * s, 6.5 * s, 1).setPosition(x, y, 0.04));
         }
@@ -754,7 +799,7 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
     fill(lampPole, out.lamps);
     fill(lampArm, out.lamps);
     fill(lampHead, out.lamps);
-    fill(lampCone, out.lamps);
+    fill(lampCone, W.cones ? out.lamps : []);
     fill(utilPole, out.poles.map((p) => p.m));
     fill(utilArm, out.poles.map((p) => p.m));
     fill(utilIns, out.poles.map((p) => p.m));
@@ -838,9 +883,9 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       // Omgeving voor weerspiegelingen in lak, chroom en ramen: de avondlucht.
       const pmrem = new THREE.PMREMGenerator(renderer);
-      scene.environment = pmrem.fromEquirectangular(skyTexture()).texture;
+      scene.environment = pmrem.fromEquirectangular(skyTexture(W.sky)).texture;
       scene.environmentRotation.set(Math.PI / 2, 0, 0); // onze "omhoog" is z
-      scene.environmentIntensity = 0.35;
+      scene.environmentIntensity = W.envIntensity;
       pmrem.dispose();
     },
     render: (_gl, opts) => {
@@ -873,7 +918,9 @@ export function createDriveLayer(map: MLMap, carId: CarId = "sedan") {
         const dist = Math.hypot(p.x - cx, p.y - cy);
         const k = Math.max(1, Math.min(4, dist / 45));
         sign.group.scale.setScalar(k);
-        sign.group.position.set(p.x, p.y, 5.2 * k + Math.sin(t * 2.2) * 0.35 * k);
+        // Game-pijl zweeft op en neer; het kaartje van Strak staat stil (rustiger lezen).
+        const bob = W.sign === "game" ? Math.sin(t * 2.2) * 0.35 * k : 0;
+        sign.group.position.set(p.x, p.y, 5.2 * k + bob);
         // Naar de auto gekeerd.
         // Het bord kijkt langs zijn lokale -y; draai die richting naar de auto.
         sign.group.rotation.set(0, 0, Math.atan2(cx - p.x, -(cy - p.y)));
@@ -1033,6 +1080,97 @@ function buildSign() {
       write(label.toUpperCase(), 86, 66, "#ffffff");
       write(dist, 166, 54, "#ffd04a");
       tex.needsUpdate = true;
+    },
+  };
+}
+
+/* ------------------------------------------------------ afslagkaartje (Strak) */
+
+/**
+ * Strak: een wit, afgerond kaartje boven de afslag, met een groene cirkel met
+ * pijl, de korte instructie en de afstand. Rustig en goed leesbaar, ook op afstand.
+ */
+function buildCardSign() {
+  const group = new THREE.Group();
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 200;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  card.rotation.x = Math.PI / 2;
+  card.position.z = 1;
+  group.add(card);
+  // Een dunne paal eronder, zodat het kaartje ergens "staat".
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 5.2, 8).rotateX(Math.PI / 2).translate(0, 0, -2.6), new THREE.MeshLambertMaterial({ color: 0xc4c8cd }));
+  group.add(stem);
+
+  let dir: Dir = "straight";
+  let label = "";
+  let dist = "";
+  let key = "";
+  const draw = () => {
+    const k = `${dir}|${label}|${dist}`;
+    if (k === key) return;
+    key = k;
+    const ctx = canvas.getContext("2d")!;
+    ctx.clearRect(0, 0, 640, 200);
+    // Kaart met zachte schaduw.
+    ctx.shadowColor = "rgba(0,0,0,0.25)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.roundRect(14, 10, 612, 170, 40);
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    // Groene cirkel met pijl.
+    ctx.fillStyle = "#139168";
+    ctx.beginPath();
+    ctx.arc(100, 95, 62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(100, 95);
+    const rot: Record<Dir, number> = { straight: 0, left: -Math.PI / 2, right: Math.PI / 2, "slight-left": -Math.PI / 4, "slight-right": Math.PI / 4, uturn: Math.PI };
+    ctx.rotate(rot[dir]);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.lineTo(30, -6);
+    ctx.lineTo(11, -6);
+    ctx.lineTo(11, 36);
+    ctx.lineTo(-11, 36);
+    ctx.lineTo(-11, -6);
+    ctx.lineTo(-30, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    // Tekst: instructie en afstand.
+    const fit = (text: string, weight: number, size: number, max: number) => {
+      ctx.font = `${weight} ${size}px -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif`;
+      const w = ctx.measureText(text).width;
+      if (w > max) ctx.font = `${weight} ${Math.floor((size * max) / w)}px -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif`;
+    };
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#1b1f23";
+    fit(label, 700, 56, 440);
+    ctx.fillText(label, 186, 90);
+    ctx.fillStyle = "#139168";
+    fit(dist, 700, 46, 440);
+    ctx.fillText(dist, 186, 148);
+    tex.needsUpdate = true;
+  };
+  return {
+    group,
+    setArrow(step: RouteStep) {
+      dir = dirOf(step);
+      draw();
+    },
+    setText(l: string, d: string) {
+      label = l;
+      dist = d;
+      draw();
     },
   };
 }

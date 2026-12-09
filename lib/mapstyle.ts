@@ -8,11 +8,15 @@
  */
 import type { StyleSpecification, LayerSpecification, ExpressionSpecification, FilterSpecification } from "maplibre-gl";
 
-export type MapTheme = "standard" | "candy" | "lego" | "zombie" | "space" | "explore" | "drive";
-export const MAP_THEMES: MapTheme[] = ["standard", "explore", "drive", "candy", "lego", "zombie", "space"];
+export type MapTheme = "standard" | "candy" | "lego" | "zombie" | "space" | "explore" | "drive" | "clean3d";
+export const MAP_THEMES: MapTheme[] = ["standard", "explore", "candy", "lego", "zombie", "space", "drive", "clean3d"];
+
+/** 3D rijden: navigeren in de derde persoon, achter je eigen auto. */
+export const DRIVE_THEMES: MapTheme[] = ["clean3d", "drive"];
+export const isDriveTheme = (t: MapTheme) => DRIVE_THEMES.includes(t);
 
 /** Thema's waarin de gebouwen altijd 3D zijn (niet alleen tijdens navigeren). */
-export const ALWAYS_3D: MapTheme[] = ["lego", "drive"];
+export const ALWAYS_3D: MapTheme[] = ["lego", "drive", "clean3d"];
 
 /**
  * Breedte in echte meters (op Nederlandse breedtegraad), als lijndikte-expressie.
@@ -82,6 +86,10 @@ interface Palette {
   extrusionPatterns?: string[];
   /** Daken als aparte laag bovenop de muren (Blokjes): noppen in een dakkleur. */
   roofPatterns?: string[];
+  /** Daken als effen kleur (Strak). */
+  roofColors?: string[];
+  /** Wegen in de 3D-rijthema's: stoeprand, stoep, wegdek en belijning. */
+  driveRoad?: { curb: string; walk: string; walkPattern?: string; road: string; roadPattern?: string; center: string; centerDash?: boolean; edge: string };
   blockyHeights?: boolean;
   roadTiles?: boolean;
   /** Wegen breder tekenen (Blokjes: wegplaten zijn breed). */
@@ -305,6 +313,45 @@ const DRIVE: Palette = {
   labelHalo: "#f2dcb0",
   waterLabel: "#e8f2f0",
   waterLabelHalo: "#2c4f57",
+  driveRoad: { curb: "#6e6455", walk: "#b8ad94", walkPattern: "sa-concrete", road: "#4f4c48", roadPattern: "sa-asphalt", center: "#d8ae3a", edge: "#e9e4d6" },
+};
+
+/**
+ * Strak: 3D rijden zoals Avondstad, maar rustig en professioneel. Heldere dag,
+ * lichte effen vlakken zonder textuur, witte gebouwen met een iets donkerder dak,
+ * lichtgrijze wegen met witte belijning. Alle aandacht gaat naar de route.
+ */
+const CLEAN: Palette = {
+  background: "#e9e7e2",
+  residential: "#e5e3dd",
+  park: "#d2e5c7",
+  wood: "#c2dcb4",
+  grass: "#d6e8cc",
+  farmland: "#edece4",
+  sand: "#f0e7d1",
+  ice: "#fafafa",
+  wetland: "#d0e3d7",
+  water: "#a9d0e8",
+  waterway: "#a9d0e8",
+  building: "#d6d5d1",
+  buildingLine: "#c9c8c3",
+  extrusion: ["#f7f7f5", "#f2f2ef", "#f9f8f6"],
+  roofColors: ["#e3e3df", "#dedfdb"],
+  extrusionOpacity: 1,
+  motorway: "#c4c8cd",
+  motorwayCase: "#f6f5f2",
+  major: "#c9ccd1",
+  majorCase: "#f6f5f2",
+  minor: "#cdd0d4",
+  minorCase: "#f6f5f2",
+  service: "#d6d8db",
+  rail: "#bdbab3",
+  boundary: "#b8b5ad",
+  label: "#4b514b",
+  labelMajor: "#23272a",
+  labelHalo: "#ffffff",
+  waterLabel: "#3a6f8f",
+  driveRoad: { curb: "#cbc8c0", walk: "#f6f5f2", road: "#c9ccd1", center: "#ffffff", centerDash: true, edge: "#ffffff" },
 };
 
 const ZOMBIE: Palette = {
@@ -382,6 +429,8 @@ export function paletteFor(theme: MapTheme, dark: boolean): Palette {
       return LEGO;
     case "drive":
       return DRIVE;
+    case "clean3d":
+      return CLEAN;
     case "zombie":
       return ZOMBIE;
     case "space":
@@ -398,6 +447,9 @@ export function routeColors(theme: MapTheme, dark: boolean): RouteColors {
     case "lego":
       // Rood op zwart: valt op tegen groen, grijs, blauw en de gele snelwegen.
       return { line: "#e3170a", casing: "#1b2a34", traveled: "#8a8d88", fastest: "#f4f4f4", fastestCase: "#3f4240" };
+    case "clean3d":
+      // Groene gidslijn (huisstijl), strak en zonder gloed.
+      return { line: "#139168", casing: "#0b5c44", traveled: "#a9b0ad", fastest: "#b9bec4", fastestCase: "#8d949b" };
     case "drive":
       // Paars-roze gidslijn op de weg, zoals de route in een game.
       return { line: "#d94cf0", casing: "#5b1470", glow: "#e27bff", traveled: "#8a7c6a", fastest: "#cfc2a6", fastestCase: "#5a4d3c" };
@@ -555,11 +607,11 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
   // overdreven, zoals in een diorama: dan zie je de muren met raampjes als je schuin kijkt.
   const height: ExpressionSpecification = p.blockyHeights
     ? (["*", 5, ["max", 2, ["min", 7, ["+", 1, ["round", ["/", rawHeight, 4]]]]]] as unknown as ExpressionSpecification)
-    : theme === "drive"
+    : isDriveTheme(theme)
       ? (["max", 6, rawHeight] as unknown as ExpressionSpecification)
       : rawHeight;
-  /** Dak: Blokjes één plaat (1,2 m), Avondstad een dunne dakrand. */
-  const ROOF = theme === "drive" ? 0.5 : 1.2;
+  /** Dak: Blokjes één plaat (1,2 m), 3D rijden een dunne dakrand. */
+  const ROOF = isDriveTheme(theme) ? 0.5 : 1.2;
   const wallHeight = ["-", height, ROOF] as unknown as ExpressionSpecification;
 
   /* ------------------------------------------------ Avondstad: winkelpuien */
@@ -592,11 +644,24 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     const filter = ["all", ["in", ["get", "class"], ["literal", classes]], ["!=", ["get", "brunnel"], "tunnel"]] as unknown as FilterSpecification;
     const base = { type: "line" as const, source: "openmaptiles", "source-layer": "transportation", filter };
     const walk = width >= 7 ? 3 : 1.2; // stoep aan beide kanten
+    const r = p.driveRoad!;
+    const look = (color: string, pattern?: string) => (pattern ? { "line-pattern": pattern } : { "line-color": color });
     const out: LayerSpecification[] = [
-      { ...base, id: `${prefix}-curb`, minzoom, layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#6e6455", "line-width": metres(width + walk * 2 + 0.6, 1.2) } },
-      { ...base, id: `${prefix}-case`, minzoom, layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-pattern": "sa-concrete", "line-width": metres(width + walk * 2, 1) } },
-      { ...base, id: `${prefix}-fill`, minzoom, layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-pattern": "sa-asphalt", "line-width": metres(width, 0.8) } },
+      { ...base, id: `${prefix}-curb`, minzoom, layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": r.curb, "line-width": metres(width + walk * 2 + 0.6, 1.2) } },
+      { ...base, id: `${prefix}-case`, minzoom, layout: { "line-cap": "round", "line-join": "round" }, paint: { ...look(r.walk, r.walkPattern), "line-width": metres(width + walk * 2, 1) } },
+      { ...base, id: `${prefix}-fill`, minzoom, layout: { "line-cap": "round", "line-join": "round" }, paint: { ...look(r.road, r.roadPattern), "line-width": metres(width, 0.8) } },
     ];
+    if (o.center && r.centerDash) {
+      // Strak: één witte, gestreepte middenlijn.
+      out.push({
+        ...base,
+        id: `${prefix}-center`,
+        minzoom: Math.max(minzoom, 15),
+        layout: { "line-cap": "butt", "line-join": "round" },
+        paint: { "line-color": r.center, "line-opacity": 0.95, "line-width": metres(0.15, 0.3), "line-dasharray": [12, 10] },
+      });
+      o = { ...o, center: false };
+    }
     if (o.center) {
       for (const side of [-1, 1]) {
         out.push({
@@ -604,7 +669,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
           id: `${prefix}-yellow${side > 0 ? "R" : "L"}`,
           minzoom: Math.max(minzoom, 15),
           layout: { "line-cap": "butt", "line-join": "round" },
-          paint: { "line-color": "#d8ae3a", "line-opacity": 0.9, "line-width": metres(0.14, 0.3), "line-offset": metres(0.2 * side, 0) },
+          paint: { "line-color": r.center, "line-opacity": 0.9, "line-width": metres(0.14, 0.3), "line-offset": metres(0.2 * side, 0) },
         });
       }
     }
@@ -615,7 +680,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
           id: `${prefix}-edge${side > 0 ? "R" : "L"}`,
           minzoom: Math.max(minzoom, 15),
           layout: { "line-cap": "butt", "line-join": "round" },
-          paint: { "line-color": "#e9e4d6", "line-opacity": 0.75, "line-width": metres(0.13, 0.3), "line-offset": metres((width / 2 - 0.45) * side, 0) },
+          paint: { "line-color": r.edge, "line-opacity": 0.8, "line-width": metres(0.13, 0.3), "line-offset": metres((width / 2 - 0.45) * side, 0) },
         });
       }
     }
@@ -632,7 +697,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     "source-layer": "building",
     minzoom: 13.5,
     paint: {
-      "fill-extrusion-pattern": pick(p.roofPatterns!),
+      ...(p.roofPatterns ? { "fill-extrusion-pattern": pick(p.roofPatterns) } : { "fill-extrusion-color": pick(p.roofColors!) }),
       "fill-extrusion-base": wallHeight,
       "fill-extrusion-height": height,
       "fill-extrusion-opacity": 1,
@@ -804,7 +869,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       layout: { "line-cap": "round" },
       paint: { "line-color": p.waterway, "line-width": z([[8, 0.5], [14, 2], [18, 6]]) },
     },
-    ...(theme === "lego" || theme === "drive"
+    ...(theme === "lego" || isDriveTheme(theme)
       ? ([
           {
             // Schaduw onder de blokjes (naar rechtsonder), zodat ze los van de plaat lijken te staan.
@@ -816,6 +881,8 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
             paint:
               theme === "drive"
                 ? { "fill-color": "#2a1a10", "fill-opacity": 0.3, "fill-translate": [2, 3], "fill-translate-anchor": "map" }
+                : theme === "clean3d"
+                ? { "fill-color": "#5b6066", "fill-opacity": 0.16, "fill-translate": [1.5, 2.5], "fill-translate-anchor": "map" }
                 : { "fill-color": "#000000", "fill-opacity": 0.22, "fill-translate": [3, 4], "fill-translate-anchor": "viewport" },
           },
         ] as LayerSpecification[])
@@ -845,7 +912,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       filter: ["==", ["get", "class"], "rail"] as unknown as FilterSpecification,
       paint: { "line-color": p.rail, "line-width": z([[10, 0.6], [16, 1.6]]), "line-dasharray": [4, 3] },
     },
-    ...(theme === "drive"
+    ...(isDriveTheme(theme)
       ? [
           ...driveRoads("road-service", ["service", "track"], 4, 13, { center: false, edges: false }),
           ...driveRoads("road-minor", ["minor"], 7, 11, { center: true, edges: false }),
@@ -873,7 +940,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
         "fill-extrusion-color": extrusionColor,
         ...(p.extrusionPatterns ? { "fill-extrusion-pattern": pick(p.extrusionPatterns) } : {}),
         // Met daken: de muren houden één plaatdikte onder de dakrand op.
-        "fill-extrusion-height": p.roofPatterns ? wallHeight : height,
+        "fill-extrusion-height": p.roofPatterns || p.roofColors ? wallHeight : height,
         "fill-extrusion-base": p.blockyHeights
           ? 0
           : theme === "drive"
@@ -885,7 +952,7 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
       },
     },
     ...(theme === "drive" ? [driveShops()] : []),
-    ...(p.roofPatterns ? [brickRoofs()] : []),
+    ...(p.roofPatterns || p.roofColors ? [brickRoofs()] : []),
     ...(theme === "lego" ? brickTrees() : []),
     {
       id: "water-name",
@@ -933,6 +1000,21 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
     },
     layers,
     // Blokjes: zacht licht van linksboven (mooiere schaduwkanten aan de blokjes) en een blauwe lucht bij schuin kijken.
+    ...(theme === "clean3d"
+      ? {
+          // Heldere dag: zacht wit licht van linksboven, lichtblauwe lucht met een witte horizon.
+          light: { anchor: "map", color: "#ffffff", intensity: 0.32, position: [1.3, 210, 40] },
+          sky: {
+            "sky-color": "#9cc8ee",
+            "horizon-color": "#eef4fa",
+            "fog-color": "#f1f4f7",
+            "sky-horizon-blend": 0.6,
+            "horizon-fog-blend": 0.75,
+            "fog-ground-blend": 0.55,
+            "atmosphere-blend": 0,
+          },
+        }
+      : {}),
     ...(theme === "drive"
       ? {
           // Laag, warm zonlicht van links achter; oranje lucht en dikke warme nevel aan de horizon.
@@ -961,7 +1043,11 @@ export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
  * Stijl voor de minimap (radar) in de rij-weergave: eenvoudig en snel. Groen-grijs
  * land, blauw water, lichte wegen; geen gebouwen en geen namen.
  */
-export function radarStyle(): StyleSpecification {
+export function radarStyle(variant: "game" | "clean" = "game"): StyleSpecification {
+  const c =
+    variant === "clean"
+      ? { bg: "#eceae5", green: "#d3e6c8", water: "#a9d0e8", minor: "#ffffff", major: "#ffffff", motorway: "#fbe6a6", caseC: "#c9c6bf" }
+      : { bg: "#5d6b4c", green: "#4f6640", water: "#3d6f92", minor: "#c9c4b4", major: "#e2ddce", motorway: "#e8cf7e", caseC: "" };
   const road = (id: string, classes: string[], color: string, w: [number, number][]): LayerSpecification => ({
     id,
     type: "line",
@@ -976,20 +1062,22 @@ export function radarStyle(): StyleSpecification {
     name: "dsr-radar",
     sources: { openmaptiles: { type: "vector", url: OFM_SOURCE } },
     layers: [
-      { id: "bg", type: "background", paint: { "background-color": "#5d6b4c" } },
-      { id: "park", type: "fill", source: "openmaptiles", "source-layer": "park", paint: { "fill-color": "#4f6640" } },
+      { id: "bg", type: "background", paint: { "background-color": c.bg } },
+      { id: "park", type: "fill", source: "openmaptiles", "source-layer": "park", paint: { "fill-color": c.green } },
       {
         id: "green",
         type: "fill",
         source: "openmaptiles",
         "source-layer": "landcover",
         filter: ["in", ["get", "class"], ["literal", ["grass", "wood"]]] as unknown as FilterSpecification,
-        paint: { "fill-color": "#4f6640" },
+        paint: { "fill-color": c.green },
       },
-      { id: "water", type: "fill", source: "openmaptiles", "source-layer": "water", paint: { "fill-color": "#3d6f92" } },
-      road("minor", ["minor", "service"], "#c9c4b4", [[13, 1], [16, 3.5]]),
-      road("major", ["primary", "secondary", "tertiary", "trunk"], "#e2ddce", [[10, 1.2], [16, 5]]),
-      road("motorway", ["motorway"], "#e8cf7e", [[8, 1.4], [16, 6]]),
+      { id: "water", type: "fill", source: "openmaptiles", "source-layer": "water", paint: { "fill-color": c.water } },
+      // Strak: witte wegen met een fijne grijze rand (anders vallen ze weg op de lichte ondergrond).
+      ...(c.caseC ? [road("road-case", ["minor", "service", "primary", "secondary", "tertiary", "trunk", "motorway"], c.caseC, [[10, 2], [16, 6.5]])] : []),
+      road("minor", ["minor", "service"], c.minor, [[13, 1], [16, 3.5]]),
+      road("major", ["primary", "secondary", "tertiary", "trunk"], c.major, [[10, 1.2], [16, 5]]),
+      road("motorway", ["motorway"], c.motorway, [[8, 1.4], [16, 6]]),
     ],
   };
 }

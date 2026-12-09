@@ -115,6 +115,9 @@ export interface Messages {
     themes: Record<MapTheme, { label: string; sub: string }>;
     vehicle: string;
     vehicleAuto: string;
+    groupMap: string;
+    groupDrive: string;
+    groupDriveSub: string;
     car: string;
     carHint: string;
     cars: Record<CarId, string>;
@@ -397,11 +400,15 @@ const nl: Messages = {
       explore: { label: "Ontdekken", sub: "Toont waar je al reed" },
       candy: { label: "Snoep", sub: "Speels en kleurrijk" },
       lego: { label: "Blokjes", sub: "Bouwstenen-stijl" },
-      drive: { label: "Avondstad", sub: "3D rijden, achter de auto" },
+      drive: { label: "Avondstad", sub: "Game-sfeer bij zonsondergang" },
+      clean3d: { label: "Strak", sub: "Rustig, helder en professioneel" },
       zombie: { label: "Nacht", sub: "Donker en sfeervol" },
       space: { label: "Neon", sub: "Sterren en neon" },
     },
     vehicle: "Positiepijl",
+    groupMap: "Kaart",
+    groupDrive: "3D rijden",
+    groupDriveSub: "Navigeren in de derde persoon, achter je eigen auto.",
     car: "Jouw auto",
     carHint: "In 3D, met vering: hij duikt bij remmen en helt in bochten.",
     cars: { sedan: "Sedan", taxi: "Taxi", sport: "Sportwagen", pickup: "Pick-up", lowrider: "Lowrider", van: "Busje" },
@@ -686,11 +693,15 @@ const en: Messages = {
       explore: { label: "Explore", sub: "Shows where you've driven" },
       candy: { label: "Candy", sub: "Playful and colourful" },
       lego: { label: "Blocks", sub: "Building-brick style" },
-      drive: { label: "Sunset city", sub: "3D driving, behind the car" },
+      drive: { label: "Sunset city", sub: "Game vibe at sunset" },
+      clean3d: { label: "Clean", sub: "Calm, clear and professional" },
       zombie: { label: "Night", sub: "Dark and moody" },
       space: { label: "Neon", sub: "Stars and neon" },
     },
     vehicle: "Position marker",
+    groupMap: "Map",
+    groupDrive: "3D driving",
+    groupDriveSub: "Navigate in third person, right behind your own car.",
     car: "Your car",
     carHint: "In 3D with suspension: it dives when braking and leans into bends.",
     cars: { sedan: "Sedan", taxi: "Taxi", sport: "Sports car", pickup: "Pickup", lowrider: "Lowrider", van: "Van" },

@@ -483,6 +483,24 @@ const PATTERNS: Record<string, { size: number; draw: Draw }> = {
   "brick-roof-yellow": baseplate("yellow"),
   "brick-roof-white": baseplate("white"),
   "brick-roof-orange": baseplate("orange"),
+  /* --- 3D rijden: richtingspijltje in de gidslijn (wijst naar rechts = rijrichting) --- */
+  "nav-chevron": {
+    size: 32,
+    draw: (ctx) => {
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(0,0,0,0.25)";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(10, 6);
+      ctx.lineTo(22, 16);
+      ctx.lineTo(10, 26);
+      ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+    },
+  },
   /* --- Avondstad --- */
   "sa-ground": ground("#a58d62", 3),
   "sa-dirt": ground("#b49a6a", 11),

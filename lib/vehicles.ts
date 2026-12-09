@@ -14,6 +14,7 @@ export const THEME_VEHICLE: Record<MapTheme, VehicleId> = {
   candy: "candy",
   lego: "lego",
   drive: "sedan",
+  clean3d: "sedan",
   zombie: "zombie",
   space: "spaceship",
 };
