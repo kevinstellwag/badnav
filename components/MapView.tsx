@@ -11,7 +11,8 @@ import type { NavAnchor } from "@/hooks/useNavigation";
 import { loadExplored, onExploredChange } from "@/lib/explore";
 import { buildStyle, FALLBACK_STYLES, routeColors, type MapTheme } from "@/lib/mapstyle";
 import { hasPattern, renderPattern } from "@/lib/patterns";
-import type { LngLat, Plan, RouteResult, Stop, TrafficEvent, TrafficKind } from "@/lib/types";
+import type { LngLat, Plan, RouteResult, Stop, TrafficEvent, TrafficHit, TrafficKind } from "@/lib/types";
+import { hitSegments } from "@/lib/traffic";
 import { vehicleSvg, type VehicleId } from "@/lib/vehicles";
 
 type Theme = "light" | "dark";
@@ -42,6 +43,8 @@ export interface NavView {
   following: boolean;
   /** Ververste verkeersmeldingen tijdens het rijden. */
   traffic?: TrafficEvent[] | null;
+  /** Meldingen die precies op de huidige route liggen. */
+  trafficHits?: TrafficHit[];
   /** Ophogen = toon het hele resterende stuk route. */
   overviewKey: number;
   /** Ruimte voor de navigatiekaart (boven) en balk (onder). */
@@ -172,7 +175,25 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     const map = mapRef.current;
     const src = map?.getSource("traffic") as GeoJSONSource | undefined;
     if (!src) return;
-    const events = navRef.current?.traffic ?? planRef.current?.traffic?.events ?? [];
+    const n = navRef.current;
+    const p = planRef.current;
+    // Precies op de route: het stuk route zelf inkleuren.
+    const onRoute = n
+      ? hitSegments(n.route, n.trafficHits ?? [])
+      : p?.traffic
+        ? [...hitSegments(p.route, p.traffic.via).map((x) => ({ ...x, main: true })), ...hitSegments(p.fastest, p.traffic.fastest).map((x) => ({ ...x, main: false }))]
+        : [];
+    (map!.getSource("traffic-route") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: onRoute.map((x) => ({
+        type: "Feature" as const,
+        properties: { kind: x.kind, main: "main" in x ? x.main : true },
+        geometry: { type: "LineString" as const, coordinates: x.coords },
+      })),
+    });
+    // De rest van de meldingen (niet op een route) licht, ter oriëntatie.
+    const onIds = new Set(onRoute.map((x) => x.id));
+    const events = (n?.traffic ?? p?.traffic?.events ?? []).filter((e) => !onIds.has(e.id));
     src.setData({
       type: "FeatureCollection",
       features: events.map((e) => ({
@@ -228,6 +249,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
     if (!map.getSource("maneuver")) map.addSource("maneuver", { type: "geojson", data: EMPTY });
     if (!map.getSource("scenic")) map.addSource("scenic", { type: "geojson", data: EMPTY });
     if (!map.getSource("traffic")) map.addSource("traffic", { type: "geojson", data: EMPTY });
+    if (!map.getSource("traffic-route")) map.addSource("traffic-route", { type: "geojson", data: EMPTY });
 
     // 3D-gebouwen voor de navigatiestand, als de stijl ze nog niet heeft.
     const hasExtrusion = style.layers?.some((l) => l.type === "fill-extrusion");
@@ -348,7 +370,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         source: "traffic",
         filter: ["==", ["geometry-type"], "LineString"],
         layout: round,
-        paint: { "line-color": dark ? "#181714" : "#ffffff", "line-width": w(4, 9), "line-opacity": 0.9 },
+        paint: { "line-color": dark ? "#181714" : "#ffffff", "line-width": w(3, 7), "line-opacity": 0.6 },
       },
       beforeId,
     );
@@ -359,7 +381,38 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         source: "traffic",
         filter: ["==", ["geometry-type"], "LineString"],
         layout: round,
-        paint: { "line-color": trafficColor, "line-width": w(2.2, 5.5) },
+        paint: { "line-color": trafficColor, "line-width": w(1.6, 4), "line-opacity": 0.6 },
+      },
+      beforeId,
+    );
+    // Files precies op de routelijn: het stuk route zelf rood/oranje, net zo breed als de route.
+    map.addLayer(
+      {
+        id: "traffic-route-line",
+        type: "line",
+        source: "traffic-route",
+        layout: round,
+        paint: {
+          "line-color": trafficColor,
+          // Zoom moet bovenaan staan; per zoomstap kiezen we de breedte van de route of de snelste route.
+          "line-width": [
+            "interpolate", ["linear"], ["zoom"],
+            5, ["case", ["get", "main"], 4.5, 3],
+            15, ["case", ["get", "main"], 9.5, 7],
+            19, ["case", ["get", "main"], 17.1, 12.6],
+          ] as never,
+        },
+      },
+      beforeId,
+    );
+    // Afsluitingen: witte streepjes erover.
+    map.addLayer(
+      {
+        id: "traffic-route-closure",
+        type: "line",
+        source: "traffic-route",
+        filter: ["==", ["get", "kind"], "closure"],
+        paint: { "line-color": "#ffffff", "line-width": w(1.5, 3), "line-dasharray": [1.2, 1.2] },
       },
       beforeId,
     );
@@ -398,9 +451,10 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
 
   // Ververste verkeersmeldingen tijdens het rijden.
   const navTraffic = nav?.traffic;
+  const navHits = nav?.trafficHits;
   useEffect(() => {
     if (styleLoaded.current) syncTraffic();
-  }, [navTraffic, syncTraffic]);
+  }, [navTraffic, navHits, syncTraffic]);
 
   const applyStyle = useCallback((t: Theme, idx: number) => {
     const map = mapRef.current;
