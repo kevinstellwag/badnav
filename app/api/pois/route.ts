@@ -215,8 +215,9 @@ async function runOverpass(query: string, totalMs = 20000): Promise<OsmElement[]
     }
   };
   try {
-    const urls = MIRRORS.filter((_, i) => i * 3000 < totalMs - 3000);
-    return await Promise.any(urls.map((url, i) => attempt(url, i * 3000)));
+    // Na 1,8 s zonder antwoord ook de volgende server vragen; het eerste goede antwoord wint.
+    const urls = MIRRORS.filter((_, i) => i * 1800 < totalMs - 3000);
+    return await Promise.any(urls.map((url, i) => attempt(url, i * 1800)));
   } catch (e) {
     // Alle servers faalden: geef de eerste echte reden door (bijv. "Overpass 429").
     const first = e instanceof AggregateError ? e.errors[0] : e;
@@ -484,16 +485,31 @@ export async function POST(req: Request) {
   const lineKey = `${lang}|${body.radius}|${polyOf(body.line)}`;
   const empty: Poi[] = [];
 
-  const [osm, roads, ctx, wiki, nom, geo] = await Promise.all([
-    stopQ ? within(cached(poiCache, stopQ, async () => normalize(await runOverpass(stopQ, 15000))), 16000, empty) : Promise.resolve({ ok: true, v: empty }),
-    roadQ ? within(cached(poiCache, roadQ, async () => normalize(await runOverpass(roadQ, 12000))), 13000, empty) : Promise.resolve({ ok: true, v: empty }),
-    ctxQ ? within(cached(ctxCache, ctxQ, async () => normalizeContext(await runOverpass(ctxQ, 14000))), 15000, null) : Promise.resolve({ ok: true, v: null }),
-    stopKinds.length ? within(cached(wikiCache, lineKey, () => wikipediaPlaces(body.line, body.radius, lang)), 8000, empty) : Promise.resolve({ ok: true, v: empty }),
-    placeKinds.length ? within(cached(nomCache, `${placeKinds.join(",")}|${lineKey}`, () => nominatimPlaces(body.line, placeKinds, lang, 12000)), 14000, empty) : Promise.resolve({ ok: true, v: empty }),
+  // Alles tegelijk starten. Overpass (de hoofdbron) bepaalt het tempo: is die binnen met genoeg
+  // plekken, dan krijgen de andere bronnen nog maar heel even. Nominatim (1 verzoek per seconde)
+  // hield vroeger de hele planning tot ~12 s op; nu vult hij alleen aan als hij snel genoeg is.
+  // Wat te laat is, rekent op de achtergrond door en staat de volgende keer in de cache.
+  const t0 = Date.now();
+  const done = <T,>(v: T) => Promise.resolve({ ok: true, v });
+  const osmP = stopQ ? within(cached(poiCache, stopQ, async () => normalize(await runOverpass(stopQ, 15000))), 16000, empty) : done(empty);
+  const roadsP = roadQ ? within(cached(poiCache, roadQ, async () => normalize(await runOverpass(roadQ, 12000))), 13000, empty) : done(empty);
+  const ctxP = ctxQ ? within(cached(ctxCache, ctxQ, async () => normalizeContext(await runOverpass(ctxQ, 14000))), 15000, null) : done(null);
+  const wikiP = stopKinds.length ? within(cached(wikiCache, lineKey, () => wikipediaPlaces(body.line, body.radius, lang)), 8000, empty) : done(empty);
+  const nomP = placeKinds.length ? within(cached(nomCache, `${placeKinds.join(",")}|${lineKey}`, () => nominatimPlaces(body.line, placeKinds, lang, 12000)), 14000, empty) : done(empty);
+  const geoP =
     placeKinds.length && geoapifyEnabled()
       ? within(cached(geoCache, `${placeKinds.join(",")}|${lineKey}`, () => geoapifyPlaces(body.line, placeKinds, body.radius, lang)), 9000, empty)
-      : Promise.resolve({ ok: true, v: empty }),
-  ]);
+      : done(empty);
+
+  const osm = await osmP;
+  const enough = !stopQ || (osm.ok && osm.v.length >= 4);
+  const by = <T,>(p: Promise<{ ok: boolean; v: T; error?: string }>, until: number, fallback: T) =>
+    Promise.race([p, new Promise<{ ok: boolean; v: T; error?: string }>((r) => setTimeout(() => r({ ok: false, v: fallback, error: "late" }), Math.max(0, until - Date.now())))]);
+  const now = Date.now();
+  // Genoeg uit Overpass: nog ~1,2 s voor de aanvullers (wegen en Wikipedia iets langer: die maken de route mooier).
+  const soft = enough ? now + 1200 : t0 + 16000;
+  const softRoads = enough ? Math.max(now + 2500, t0 + 6000) : t0 + 16000;
+  const [roads, ctx, wiki, nom, geo] = await Promise.all([by(roadsP, softRoads, empty), by(ctxP, softRoads, null), by(wikiP, softRoads, empty), by(nomP, soft, empty), by(geoP, soft, empty)]);
 
   const wikiStops = wiki.v.filter((w) => stopKinds.includes(w.kind as Kind) || w.kind === "sight");
   const pois = mergePlaces(geo.v, osm.v, nom.v, wikiStops);
