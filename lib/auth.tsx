@@ -26,7 +26,7 @@ interface AuthValue {
   ready: boolean;
   user: AuthUser | null;
   /** Accountpaneel: open/dicht, met de reden waarom we om inloggen vragen. */
-  sheet: { open: boolean; mode: AccountMode; reason?: AccountReason };
+  sheet: { open: boolean; mode: AccountMode; reason?: AccountReason; notice?: string };
   openAccount: (mode?: AccountMode, reason?: AccountReason) => void;
   closeAccount: () => void;
   setMode: (mode: AccountMode) => void;
@@ -64,6 +64,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Links uit de e-mails (bevestigen, wachtwoord herstellen) met ?token_hash=…&type=…:
     // werken in elke browser, ook als je de aanvraag in de app deed.
     const q = new URLSearchParams(window.location.search);
+    // Terug van Google (of een e-maillink) met een foutmelding van Supabase: laten zien in plaats van stil negeren.
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const oauthError = q.get("error_description") || hash.get("error_description") || q.get("error") || hash.get("error");
+    if (oauthError) {
+      ["error", "error_code", "error_description"].forEach((k) => q.delete(k));
+      const rest = q.toString();
+      window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+      setSheet({ open: true, mode: "signin", notice: oauthError.replace(/\+/g, " ") });
+    }
     const tokenHash = q.get("token_hash");
     const type = q.get("type") as "recovery" | "signup" | "email" | "invite" | "magiclink" | "email_change" | null;
     if (tokenHash && type) {

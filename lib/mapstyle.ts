@@ -8,8 +8,15 @@
  */
 import type { StyleSpecification, LayerSpecification, ExpressionSpecification, FilterSpecification } from "maplibre-gl";
 
-export type MapTheme = "standard" | "candy" | "lego" | "zombie" | "space" | "explore" | "drive" | "clean3d";
-export const MAP_THEMES: MapTheme[] = ["standard", "explore", "candy", "lego", "zombie", "space", "drive", "clean3d"];
+export type MapTheme = "standard" | "satellite" | "candy" | "lego" | "zombie" | "space" | "explore" | "drive" | "clean3d";
+export const MAP_THEMES: MapTheme[] = ["standard", "satellite", "explore", "candy", "lego", "zombie", "space", "drive", "clean3d"];
+
+/**
+ * Luchtfoto's: Esri World Imagery (wereldwijd, met bronvermelding). Gebruik volgens de
+ * voorwaarden van Esri; zie README. Andere bron? Vervang alleen deze URL en de vermelding.
+ */
+const SATELLITE_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SATELLITE_ATTRIBUTION = "Luchtfoto's © Esri, Maxar, Earthstar Geographics";
 
 /** 3D rijden: navigeren in de derde persoon, achter je eigen auto. */
 export const DRIVE_THEMES: MapTheme[] = ["clean3d", "drive"];
@@ -504,6 +511,9 @@ export function paletteFor(theme: MapTheme, dark: boolean): Palette {
 
 export function routeColors(theme: MapTheme, dark: boolean): RouteColors {
   switch (theme) {
+    case "satellite":
+      // Fel groen met witte rand: goed zichtbaar op zowel bos als akkers en daken.
+      return { line: "#1fd18c", casing: "#ffffff", traveled: "#b8c0bc", fastest: "#e6ebef", fastestCase: "#3c4650" };
     case "candy":
       return { line: "#e8174b", casing: "#ffffff", stripe: "#ffffff", traveled: "#e9b4c6", fastest: "#b98aa3", fastestCase: "#ffffff" };
     case "lego":
@@ -638,6 +648,7 @@ function roadLayers(
 /* ------------------------------------------------------------------- stijl */
 
 export function buildStyle(theme: MapTheme, dark: boolean): StyleSpecification {
+  if (theme === "satellite") return satelliteStyle(dark);
   const p = paletteFor(theme, dark);
   // Afwisselende kleuren per gebouw: ID en hoogte gemengd (sommige tegels hebben geen bruikbaar ID).
   const pick = (list: string[]): ExpressionSpecification =>
@@ -1132,4 +1143,43 @@ export function radarStyle(variant: RadarVariant = "game"): StyleSpecification {
       road("motorway", ["motorway"], c.motorway, [[8, 1.4], [16, 6]]),
     ],
   };
+}
+
+/**
+ * Satelliet: luchtfoto's als ondergrond, met alleen de namen (plaatsen, straten, water)
+ * van de standaardkaart erover, in licht op donker zodat ze op elke foto leesbaar zijn.
+ */
+function satelliteStyle(dark: boolean): StyleSpecification {
+  const base = buildStyle("standard", true);
+  const labels = base.layers.filter((l) => l.type === "symbol");
+  return {
+    ...base,
+    name: `dsr-satellite-${dark ? "dark" : "light"}`,
+    sources: {
+      ...base.sources,
+      satellite: {
+        type: "raster",
+        tiles: [SATELLITE_TILES],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: SATELLITE_ATTRIBUTION,
+      },
+    },
+    layers: [
+      { id: "background", type: "background", paint: { "background-color": "#1d2419" } },
+      {
+        id: "satellite",
+        type: "raster",
+        source: "satellite",
+        paint: {
+          "raster-fade-duration": 150,
+          // In het donker iets gedimd, zodat het scherm 's avonds niet verblindt.
+          "raster-brightness-max": dark ? 0.78 : 1,
+          "raster-saturation": dark ? -0.15 : 0.05,
+          "raster-contrast": 0.05,
+        },
+      },
+      ...labels,
+    ],
+  } as StyleSpecification;
 }

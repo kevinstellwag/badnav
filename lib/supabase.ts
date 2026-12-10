@@ -8,8 +8,10 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  * de beveiliging zit in de Row Level Security-regels van de database (zie supabase/schema.sql).
  */
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-const KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+// Beide namen werken: Supabase toont in "Connect" tegenwoordig NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.
+// (Elke variabele letterlijk uitschrijven: Next.js vult alleen zo de waarde in bij het bouwen.)
+const URL = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim().replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+const KEY = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim().replace(/^["']|["']$/g, "");
 
 export const supabaseEnabled = Boolean(URL && KEY);
 

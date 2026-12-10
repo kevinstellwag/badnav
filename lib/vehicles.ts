@@ -10,6 +10,7 @@ export const VEHICLES: VehicleId[] = ["arrow", "rover", "sedan", "candy", "lego"
 /** Bij elk kaartthema hoort standaard een voertuig. */
 export const THEME_VEHICLE: Record<MapTheme, VehicleId> = {
   standard: "arrow",
+  satellite: "arrow",
   explore: "rover",
   candy: "candy",
   lego: "lego",

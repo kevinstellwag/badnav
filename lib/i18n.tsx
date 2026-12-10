@@ -400,6 +400,7 @@ const nl: Messages = {
     open: "Kaartweergave",
     themes: {
       standard: { label: "Standaard", sub: "Helder en rustig" },
+      satellite: { label: "Satelliet", sub: "Luchtfoto's met namen" },
       explore: { label: "Ontdekken", sub: "Toont waar je al reed" },
       candy: { label: "Snoep", sub: "Speels en kleurrijk" },
       lego: { label: "Blokjes", sub: "Bouwstenen-stijl" },
@@ -696,6 +697,7 @@ const en: Messages = {
     open: "Map style",
     themes: {
       standard: { label: "Standard", sub: "Clear and calm" },
+      satellite: { label: "Satellite", sub: "Aerial imagery with labels" },
       explore: { label: "Explore", sub: "Shows where you've driven" },
       candy: { label: "Candy", sub: "Playful and colourful" },
       lego: { label: "Blocks", sub: "Building-brick style" },
