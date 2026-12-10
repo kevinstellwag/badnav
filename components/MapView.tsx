@@ -289,7 +289,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       (map.getSource("scenic") as GeoJSONSource | undefined)?.setData(EMPTY);
       worst?.setData({ type: "Feature", properties: {}, geometry: n.route.geometry });
       syncTraffic();
-      if (map.getLayer("dsr-buildings")) map.setLayoutProperty("dsr-buildings", "visibility", "visible");
+      // Op luchtfoto's geen grijze blokken: daar zie je de echte daken al.
+      if (map.getLayer("dsr-buildings")) map.setLayoutProperty("dsr-buildings", "visibility", mapThemeRef.current === "satellite" ? "none" : "visible");
       return;
     }
     const rc = routeColors(mapThemeRef.current, themeRef.current === "dark");

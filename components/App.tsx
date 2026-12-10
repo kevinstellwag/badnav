@@ -1388,6 +1388,16 @@ export default function App() {
         </div>
       )}
 
+      {/* Bronvermelding van de luchtfoto's (verplicht zichtbaar op de kaart). */}
+      {mapTheme === "satellite" && (
+        <p
+          className="pointer-events-none fixed left-3 z-10 rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] font-medium text-white/90 ls:left-[calc(var(--sal)+var(--col)+24px)]"
+          style={navigating ? { top: navInsets.top + 6 } : { bottom: landscape ? 12 : fabBottom }}
+        >
+          © Esri, Maxar, Earthstar Geographics
+        </p>
+      )}
+
       {mapTheme === "explore" && exploreEmpty && !navigating && (
         <div
           className="pointer-events-none fixed inset-x-0 z-10 mx-auto w-fit max-w-[86vw] rounded-xl bg-ink-900/90 px-4 py-2.5 text-center text-[13px] font-medium text-white shadow-lg"

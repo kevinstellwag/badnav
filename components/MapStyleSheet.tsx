@@ -32,6 +32,9 @@ function Preview({ theme, dark }: { theme: MapTheme; dark: boolean }) {
       : theme === "lego"
         ? // Noppen: glans, bovenvlak, zijkant en schaduw, net als de echte kaart.
           `radial-gradient(circle at 42% 38%, #a6e08a 0 0.8px, #4b9f4a 1.6px 3.1px, #2f6e2e 3.5px 3.9px, rgba(0,0,0,.18) 4.3px, transparent 4.8px) 0 0/12px 12px, ${p.background}`
+        : theme === "satellite"
+          ? // Akkers, bos en een dorp, zoals van bovenaf.
+            `radial-gradient(ellipse 30% 22% at 22% 70%, #2f4a26 0 60%, transparent 62%), radial-gradient(ellipse 26% 30% at 80% 22%, #8a8a78 0 55%, transparent 58%), linear-gradient(115deg, #5b6b3a 0 28%, #7d7a4f 28% 46%, #44562f 46% 70%, #6e7a48 70%)`
         : theme === "clean3d"
           ? // Lichte lucht boven een lichte, effen wereld.
             `linear-gradient(180deg, #9cc8ee 0%, #eef4fa 38%, #e9e7e2 39%, #dedbd4 100%)`

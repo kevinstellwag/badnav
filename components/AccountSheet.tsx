@@ -181,6 +181,7 @@ function SignForm({ signup }: { signup: boolean }) {
   const reason = auth.sheet.reason ? a.reasons[auth.sheet.reason] : null;
   return (
     <div className="space-y-4 pb-2">
+      {auth.sheet.notice && <ErrorLine text={`${a.errors.unknown} (${auth.sheet.notice})`} />}
       {reason && (
         <p className="flex gap-2.5 rounded-2xl bg-ink-50 px-4 py-3 text-[14px] leading-snug text-ink-700 ring-1 ring-inset ring-ink-100 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700">
           <Info size={17} className="mt-0.5 shrink-0 text-accent dark:text-accent-bright" />
