@@ -2,7 +2,8 @@ import { clamp, cumulative, destination, haversine, nearestOnLine, thin } from "
 import { DWELL_MIN, openStateAt, type OpenStatus } from "./hours";
 import { MESSAGES } from "./i18n";
 import { describe, explain, fallbackName } from "./describe";
-import { makeScorer, routeScenery, type Scenery, type Scorer } from "./interest";
+import { makeScorer, makeTileScorer, routeScenery, type Scenery, type Scorer } from "./interest";
+import { corridorTiles, pointTiles, TileContext } from "./tileContext";
 import { buildStory } from "./story";
 import { fetchTraffic, hitsOnRoute, totalDelay, trafficInfo, type TrafficFeed } from "./traffic";
 import { regionConfig, regionFromCoord } from "./region";
@@ -138,13 +139,14 @@ async function fetchPois(
   kinds: PoiKind[],
   lang: Locale,
   signal?: AbortSignal,
+  context = true,
 ): Promise<{ pois: Poi[]; degraded: boolean; context: RouteContext | null }> {
   if (!kinds.length) kinds = ["scenic"];
   try {
     const res = await fetch("/api/pois", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ line: thin(line, 30), radius: Math.round(radius / 250) * 250, kinds, context: true, lang }),
+      body: JSON.stringify({ line: thin(line, 30), radius: Math.round(radius / 250) * 250, kinds, context, lang }),
       signal,
     });
     if (!res.ok) return { pois: [], degraded: true, context: null };
@@ -170,6 +172,8 @@ interface Candidate {
   score: number;
   /** Open of dicht bij de geschatte aankomst. */
   open?: OpenStatus;
+  /** Op of naast een bedrijventerrein, industrie of winkelcentrum. */
+  ugly?: boolean;
 }
 
 function forwardFerry(from: LngLat, to: LngLat, a: LngLat, b: LngLat): [LngLat, LngLat] {
@@ -294,8 +298,27 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   const radius = clamp(fastest.distance * cfg.radiusFactor, 1500, style === "adventure" ? 12000 : 9000);
 
   onStage?.("places");
-  const [{ pois, degraded, context }, feed] = await Promise.all([fetchPois(line, radius, kinds, locale, signal), trafficP]);
-  const scorer: Scorer = makeScorer(context, region.weights);
+  // Omgeving (water, groen, bebouwing, bedrijventerreinen) uit de kaarttegels: snel via het CDN
+  // en met echte vlakken. Tegelijk met de plekken ophalen.
+  const tiles = new TileContext();
+  const tilesP = tiles.load(corridorTiles(line, fastest.distance, Math.min(radius, 2500)), signal).catch((e) => {
+    if ((e as Error).name === "AbortError") throw e;
+  });
+  const [{ pois, degraded, context }, feed] = await Promise.all([fetchPois(line, radius, kinds, locale, signal, false), trafficP, tilesP]);
+  // Fijne tegels rond de stops die in aanmerking komen: precies zien of een café aan het water
+  // ligt of op een bedrijventerrein.
+  if (tiles.size) {
+    const stopLike = pois
+      .filter((p) => p.kind !== "scenic" && p.kind !== "narrow")
+      .map((p) => ({ p, d: nearestOnLine(line, acc, p.coord).distance }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 60)
+      .map((x) => x.p.coord);
+    await tiles.load(pointTiles(stopLike, 40), signal).catch((e) => {
+      if ((e as Error).name === "AbortError") throw e;
+    });
+  }
+  const scorer: Scorer = tiles.size ? makeTileScorer(tiles, region.weights) : makeScorer(context, region.weights);
   const natureBoost = categories.includes("nature") ? 1.5 : 1;
 
   // 3. Kandidaten: positie langs de route, omweg en score.
@@ -343,6 +366,8 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
       off: n.distance,
       extra,
       score,
+      // Bezienswaardigheden (industrieel erfgoed) mogen; koffie, eten en uitzicht daar niet.
+      ugly: p.kind !== "sight" && p.kind !== "ferry" && scorer.uglyNear(coord, p.kind === "scenic" || p.kind === "narrow" ? 60 : 120),
     });
   }
   // Open bij aankomst? Ruwe schatting: positie langs de route plus de helft van de omweg.
@@ -354,7 +379,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     c.open = openStateAt(hours, new Date(eta)).status;
     if (c.open === "closed" && c.score >= 3 && stopKinds.includes(c.poi.kind)) closedNice++;
   }
-  const usable = (c: Candidate, maxExtra: number) => c.t > 0.03 && c.t < 0.97 && c.extra < maxExtra && c.open !== "closed";
+  const usable = (c: Candidate, maxExtra: number) => c.t > 0.03 && c.t < 0.97 && c.extra < maxExtra && c.open !== "closed" && !c.ugly;
 
   // 4. Highlights kiezen (niet bij "Mooie route"): de mooiste, verspreid en gevarieerd.
   const highlights: Candidate[] = [];
@@ -411,8 +436,9 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
       .filter((c) => spaced(c, [...highlights, ...userStops]))
       .filter((c) => highlights.length === 0 || highlights.reduce((n, x) => n + x.extra, 0) * 0.7 + c.extra * 0.7 <= budget)
       .sort((a, b) => value(b, highlights) - value(a, highlights));
-    // Liefst iets moois (score ≥ 3); de eerste stop mag eenvoudiger, desnoods een keten.
-    const pick = pool.find((c) => c.score >= 3) ?? (highlights.length === 0 ? (pool.find((c) => c.score >= 1.5) ?? pool[0]) : undefined);
+    // Liefst iets moois (score ≥ 3); de eerste stop mag iets eenvoudiger. Maar nooit zomaar
+    // iets: liever geen stop dan een koffiezaak zonder enige charme (dat meldt de app dan eerlijk).
+    const pick = pool.find((c) => c.score >= 3) ?? (highlights.length === 0 ? pool.find((c) => c.score >= 2.5) : undefined);
     if (!pick) break;
     highlights.push(pick);
   }
@@ -475,7 +501,9 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     const jam = feed ? totalDelay(hitsOnRoute(feed.events, route)) : 0;
     const timeCost = Math.max(0, ratio - 1) / (maxRatio - 1);
     const quality =
-      scenery.share * 10 * natureBoost -
+      scenery.share * 10 * natureBoost +
+      scenery.rural * 4 -
+      scenery.ugly * 14 -
       mw * cfg.motorwayWeight * 2 +
       shaping.reduce((n, c) => n + c.score, 0) * 0.25 +
       (scorer.hasContext ? 0 : -mw * 1.5) -
@@ -510,7 +538,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
     if (fits || !hl.length || keepIds) break;
     if (hl.length === 1) {
       // Nooit alle stops wegstrepen: ruil de laatste hooguit in voor de dichtstbijzijnde passende plek.
-      const nearest = stopPool.filter((c) => c !== hl[0] && c.score >= 1.5 && c.extra < hl[0].extra * 0.7).sort((a, b) => a.extra - b.extra)[0];
+      const nearest = stopPool.filter((c) => c !== hl[0] && c.score >= 2.5 && c.extra < hl[0].extra * 0.7).sort((a, b) => a.extra - b.extra)[0];
       if (!nearest) break;
       hl = [nearest];
       continue;
@@ -597,7 +625,7 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   const rAcc = cumulative(rLine);
   const sights: Sight[] = [];
   for (const c of [...all].sort((a, b) => b.score - a.score)) {
-    if (used.has(c.stop.id) || c.score < 4.5) continue;
+    if (used.has(c.stop.id) || c.score < 4.5 || c.ugly) continue;
     if (c.poi.kind === "narrow" || (c.poi.kind === "scenic" && !c.poi.name)) continue;
     const n = nearestOnLine(rLine, rAcc, c.stop.coord);
     if (n.distance > (c.poi.kind === "view" || c.poi.kind === "sight" ? 250 : 120)) continue;
