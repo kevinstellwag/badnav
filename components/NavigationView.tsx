@@ -31,7 +31,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { speedUnit, speedValue, useI18n } from "@/lib/i18n";
 import { shareImage } from "@/lib/native";
-import { instruction, maneuverIcon, roadName, type ManeuverIcon } from "@/lib/navigation";
+import { instruction, maneuverIcon, roadName, roundaboutAngle, type ManeuverIcon } from "@/lib/navigation";
+import RoundaboutIcon from "./RoundaboutIcon";
 import type { NavState } from "@/hooks/useNavigation";
 import type { RouteStep } from "@/lib/types";
 import KindIcon, { KindBadge } from "./KindIcon";
@@ -175,6 +176,10 @@ export default function NavigationView({
   const step = p && tracker && p.next >= 0 ? tracker.route.steps[p.next] : null;
   const isFinal = p && tracker ? tracker.isFinal(p.next) : false;
   const Icon = step ? ICONS[maneuverIcon(step, isFinal)] : Navigation;
+  // Rotonde: pictogram met de afslag die je echt neemt.
+  const ringAngle = (st: RouteStep | null) =>
+    st && tracker && maneuverIcon(st, false) === "roundabout" ? roundaboutAngle(st, tracker.route.geometry.coordinates) : null;
+  const ring1 = ringAngle(step);
   const stopNameFor = (st: RouteStep) => {
     if (st.type !== "arrive" || !tracker || tracker.isFinal(tracker.route.steps.indexOf(st))) return undefined;
     return nav.stops.find((x) => x.id === nav.waypoints[st.leg]?.stopId)?.name;
@@ -185,6 +190,7 @@ export default function NavigationView({
   // "Daarna": de manoeuvre na de volgende, als die binnen ~1 km komt.
   const step2 = p && tracker && p.next2 >= 0 && p.gapToNext2 < 1000 ? tracker.route.steps[p.next2] : null;
   const Icon2 = step2 && tracker ? ICONS[maneuverIcon(step2, tracker.isFinal(p!.next2))] : null;
+  const ring2 = ringAngle(step2);
 
   const limit = p?.maxspeed ?? null;
   const speed = nav.speedKmh;
@@ -339,7 +345,7 @@ export default function NavigationView({
               {nav.rerouting || searching ? (
                 <Loader2 size={30} className="animate-spin" />
               ) : (
-                <Icon size={34} strokeWidth={2.4} />
+                ring1 != null ? <RoundaboutIcon angle={ring1} size={40} strokeWidth={2.3} /> : <Icon size={34} strokeWidth={2.4} />
               )}
             </span>
             <div className="min-w-0 flex-1">
@@ -362,7 +368,7 @@ export default function NavigationView({
           {step2 && Icon2 && !nav.rerouting && !searching && (
             <div className="flex items-center gap-2 border-t border-white/10 bg-black/15 px-4 py-2 text-[13px] text-white/75">
               <span className="font-medium">{t.nav.then}</span>
-              <Icon2 size={16} strokeWidth={2.6} />
+              {ring2 != null ? <RoundaboutIcon angle={ring2} size={18} strokeWidth={2.5} /> : <Icon2 size={16} strokeWidth={2.6} />}
               <span className="truncate">{roadName(step2) || instruction(step2, locale, { isFinal: tracker!.isFinal(p!.next2) })}</span>
             </div>
           )}

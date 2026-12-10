@@ -1,10 +1,14 @@
 "use client";
 
-import { ArrowDownUp, GripVertical, LocateFixed, Loader2, MapPin, Plus, Repeat, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownUp, BookmarkPlus, ChevronUp, GripVertical, LocateFixed, Loader2, MapPin, Pencil, Plus, Repeat, Settings2, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAccountText } from "@/lib/accountText";
 import { useI18n } from "@/lib/i18n";
+import { toPlace, useSavedPlaces } from "@/lib/savedPlaces";
 import type { LngLat, Place, StopKind } from "@/lib/types";
+import { Avatar } from "./AccountSheet";
 import { KindBadge } from "./KindIcon";
+import { PLACE_ICON, type PlacesIntent } from "./PlacesSheet";
 
 /** Eén regel in het zoekpaneel: vertrek, tussenstop of bestemming. */
 export interface Slot {
@@ -34,6 +38,15 @@ interface Props {
   /** Rondrit: gewenste duur in minuten, of null voor een gewone rit naar een bestemming. */
   loop: number | null;
   onLoop: (minutes: number | null) => void;
+  /** Ingeklapt tot één regel (als er een route staat), zodat je de kaart ziet. */
+  collapsed?: boolean;
+  onExpand?: () => void;
+  /** Weer inklappen (alleen als er een route is). */
+  onCollapse?: () => void;
+  /** Account: null = accounts staan uit. */
+  account: { name: string | null } | null;
+  onAccount: () => void;
+  onManagePlaces: (intent: PlacesIntent) => void;
 }
 
 function useDebounced<T>(value: T, ms: number) {
@@ -53,8 +66,29 @@ function pinEnds(slots: Slot[]): Slot[] {
   return slots.map((s, i) => (i === 0 || i === slots.length - 1) && s.auto ? { ...s, auto: undefined } : s);
 }
 
-export default function SearchPanel({ slots, onChange, onLocate, locating, onOpenOptions, activeFilters, bias, onHeight, onToast, onRemoveAuto, loop, onLoop }: Props) {
+export default function SearchPanel({
+  slots,
+  onChange,
+  onLocate,
+  locating,
+  onOpenOptions,
+  activeFilters,
+  bias,
+  onHeight,
+  onToast,
+  onRemoveAuto,
+  loop,
+  onLoop,
+  collapsed = false,
+  onExpand,
+  onCollapse,
+  account,
+  onAccount,
+  onManagePlaces,
+}: Props) {
   const { t, locale } = useI18n();
+  const at = useAccountText();
+  const saved = useSavedPlaces();
   const [active, setActive] = useState<string | null>(null);
   const [text, setText] = useState<Record<string, string>>({});
   const [results, setResults] = useState<Place[]>([]);
@@ -130,8 +164,17 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
     if (!panelRef.current || !onHeight) return;
     const ro = new ResizeObserver(() => onHeight(panelRef.current!.getBoundingClientRect().bottom));
     ro.observe(panelRef.current);
+    onHeight(panelRef.current.getBoundingClientRect().bottom);
     return () => ro.disconnect();
-  }, [onHeight]);
+  }, [onHeight, collapsed]);
+
+  // Ingeklapt: geen open zoekveld meer.
+  useEffect(() => {
+    if (collapsed) {
+      setActive(null);
+      setResults([]);
+    }
+  }, [collapsed]);
 
   const setPlace = (id: string, place: Place | null) => onChange(slotsRef.current.map((s) => (s.id === id ? { ...s, place } : s)));
 
@@ -324,6 +367,132 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
     "relative grid h-10 w-10 place-items-center rounded-full text-ink-600 transition hover:bg-ink-100 active:scale-95 dark:text-ink-300 dark:hover:bg-ink-700";
   const showResults = active && (loading || results.length > 0 || failed || query.trim().length >= 3);
 
+  /* ---------------------------------------------------- Eigen plekken */
+  const labels = { home: at.places.home, work: at.places.work };
+  const home = saved.find((x) => x.type === "home");
+  const work = saved.find((x) => x.type === "work");
+  const isLoopEnd = loop != null && activeSlot != null && slots[slots.length - 1].id === activeSlot.id;
+  const showSaved = Boolean(active && !isLoopEnd && (query.trim().length < 3 || (activeSlot?.place && query === activeSlot.place.label)));
+  const near = (a: LngLat, b: LngLat) => Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4;
+  const canSaveActive =
+    activeSlot?.place && !activeSlot.auto && !saved.some((x) => near(x.coord, activeSlot.place!.coord)) ? activeSlot.place : null;
+  const savedRow = (key: string, Icon: typeof MapPin, title: string, sub: string | undefined, onClick: () => void, muted = false) => (
+    <li key={key}>
+      <button
+        type="button"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={onClick}
+        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700"
+      >
+        <span
+          className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${
+            muted ? "bg-ink-100 text-ink-500 dark:bg-ink-800 dark:text-ink-300" : "bg-accent-soft text-accent dark:bg-accent/15 dark:text-accent-bright"
+          }`}
+        >
+          <Icon size={15} />
+        </span>
+        <span className="min-w-0">
+          <span className={`block truncate text-[15px] font-medium ${muted ? "text-accent dark:text-accent-bright" : ""}`}>{title}</span>
+          {sub && <span className="block truncate text-[12.5px] text-ink-500 dark:text-ink-400">{sub}</span>}
+        </span>
+      </button>
+    </li>
+  );
+  const savedList = (
+    <div className="surface pointer-events-auto fade-up mt-2 max-h-[50dvh] overflow-y-auto rounded-[20px] py-1.5">
+      <p className="px-4 pb-1 pt-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-ink-400">{at.places.heading}</p>
+      <ul>
+        {home
+          ? savedRow(home.id, PLACE_ICON.home, labels.home, home.address, () => pick(toPlace(home, labels)))
+          : savedRow("set-home", PLACE_ICON.home, at.places.setHome, undefined, () => onManagePlaces({ type: "home" }), true)}
+        {work
+          ? savedRow(work.id, PLACE_ICON.work, labels.work, work.address, () => pick(toPlace(work, labels)))
+          : savedRow("set-work", PLACE_ICON.work, at.places.setWork, undefined, () => onManagePlaces({ type: "work" }), true)}
+        {saved
+          .filter((x) => x.type === "custom")
+          .map((x) => savedRow(x.id, PLACE_ICON.custom, x.name, x.address, () => pick(toPlace(x, labels))))}
+        {canSaveActive &&
+          savedRow("save-this", BookmarkPlus, at.places.saveThis, canSaveActive.label, () => onManagePlaces({ type: "custom", place: canSaveActive }), true)}
+      </ul>
+      <div className="mt-1 border-t border-ink-100 px-2 pt-1 dark:border-ink-800">
+        <button
+          type="button"
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => onManagePlaces({})}
+          className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-semibold text-ink-600 transition hover:bg-ink-100 dark:text-ink-300 dark:hover:bg-ink-800"
+        >
+          <Settings2 size={14} /> {at.places.manage}
+        </button>
+      </div>
+    </div>
+  );
+
+  /* ------------------------------------------------------------ Account */
+  const accountBtn = account ? (
+    <button
+      type="button"
+      onClick={onAccount}
+      className={iconBtn}
+      aria-label={account.name ? `${at.account.button}: ${account.name}` : at.account.signIn}
+      title={account.name ?? at.account.signIn}
+    >
+      {account.name ? (
+        <Avatar name={account.name} size={30} />
+      ) : (
+        <span className="grid h-[30px] w-[30px] place-items-center rounded-full ring-[1.5px] ring-inset ring-ink-300 dark:ring-ink-600">
+          <UserRound size={17} />
+        </span>
+      )}
+    </button>
+  ) : null;
+
+  /* ---------------------------------------------------- Ingeklapte balk */
+  if (collapsed) {
+    const filled = slots.filter((s) => s.place);
+    const first = slots[0].place?.label ?? "";
+    const last = loop != null ? null : slots[slots.length - 1].place?.label ?? "";
+    const mids = slots.slice(1, -1).filter((s) => s.place).length;
+    const durText = loop != null ? (loop < 60 ? `${loop} min` : `${loop % 60 ? `${Math.floor(loop / 60)}½` : loop / 60} ${locale === "nl" ? "u" : "h"}`) : "";
+    return (
+      <div
+        ref={wrapRef}
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 mx-auto max-w-xl px-3 ls:right-auto ls:mx-0 ls:w-[calc(var(--col)+var(--sal)+12px)] ls:pl-[calc(var(--sal)+12px)] ls:pr-0"
+        style={{ paddingTop: "calc(var(--sat) + 10px)" }}
+      >
+        <div ref={panelRef} className="surface fade-up pointer-events-auto flex items-center gap-1 rounded-[22px] py-1.5 pl-1.5 pr-1.5">
+          <button
+            type="button"
+            onClick={onExpand}
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-[18px] py-1 pl-2.5 pr-1 text-left transition hover:bg-ink-50 dark:hover:bg-ink-800/60"
+            aria-label={at.overview.edit}
+          >
+            <span className="flex w-3.5 shrink-0 flex-col items-center" aria-hidden>
+              <span className="h-2.5 w-2.5 rounded-full border-[2.2px] border-ink-500 dark:border-ink-300" />
+              <span className="my-0.5 h-3 border-l-2 border-dotted border-ink-300 dark:border-ink-600" />
+              {loop != null ? (
+                <Repeat size={12} strokeWidth={2.8} className="text-accent dark:text-accent-bright" />
+              ) : (
+                <MapPin size={13} strokeWidth={2.8} className="text-danger" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px] font-semibold leading-tight">
+                {loop != null ? `${at.overview.loop} · ${durText}` : `${first} → ${last}`}
+              </span>
+              <span className="block truncate text-[12.5px] text-ink-500 dark:text-ink-400">
+                {loop != null ? first : mids > 0 ? at.overview.via(mids) : (filled.length >= 2 && slots[slots.length - 1].place?.sub) || at.overview.edit}
+              </span>
+            </span>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-500 dark:text-ink-400" aria-hidden>
+              <Pencil size={16} />
+            </span>
+          </button>
+          {accountBtn}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={wrapRef}
@@ -350,14 +519,18 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
             <button type="button" onClick={onLocate} className={iconBtn} aria-label={t.search.locate} title={t.search.locate}>
               {locating ? <Loader2 size={19} className="animate-spin" /> : <LocateFixed size={19} />}
             </button>
-            <button type="button" onClick={onOpenOptions} className={iconBtn} aria-label={t.search.options} title={t.search.options}>
-              <SlidersHorizontal size={18} />
-              {activeFilters > 0 && (
-                <span className="tnum absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-white">
-                  {activeFilters}
-                </span>
-              )}
-            </button>
+            {account ? (
+              accountBtn
+            ) : (
+              <button type="button" onClick={onOpenOptions} className={iconBtn} aria-label={t.search.options} title={t.search.options}>
+                <SlidersHorizontal size={18} />
+                {activeFilters > 0 && (
+                  <span className="tnum absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-white">
+                    {activeFilters}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1 border-t border-ink-100 px-2 py-1.5 dark:border-ink-800">
@@ -413,9 +586,20 @@ export default function SearchPanel({ slots, onChange, onLocate, locating, onOpe
             </div>
           </div>
         )}
+        {onCollapse && (
+          <button
+            type="button"
+            onClick={onCollapse}
+            className="flex w-full items-center justify-center gap-1.5 rounded-b-[22px] border-t border-ink-100 py-2 text-[13px] font-semibold text-ink-600 transition hover:bg-ink-50 dark:border-ink-800 dark:text-ink-300 dark:hover:bg-ink-800/60"
+          >
+            <ChevronUp size={16} /> {at.overview.done}
+          </button>
+        )}
       </div>
 
-      {showResults && (
+      {showSaved && savedList}
+
+      {showResults && !showSaved && (
         <ul className="surface pointer-events-auto fade-up mt-2 max-h-[50dvh] overflow-y-auto rounded-[20px] py-1.5" role="listbox">
           {loading &&
             results.length === 0 &&

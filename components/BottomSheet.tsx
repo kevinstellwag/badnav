@@ -17,8 +17,20 @@ interface Props {
   topInset?: number;
 }
 
-function snapHeights(collapsed: number, topInset: number) {
+/** Hoogte van de veilige zone onderaan (thuisbalk iPhone), in px. */
+function safeBottom(): number {
+  if (typeof document === "undefined") return 0;
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;height:var(--sab);";
+  document.body.appendChild(probe);
+  const h = probe.getBoundingClientRect().height;
+  probe.remove();
+  return h;
+}
+
+function snapHeights(collapsedBase: number, topInset: number) {
   const vh = typeof window === "undefined" ? 800 : window.innerHeight;
+  const collapsed = collapsedBase + safeBottom();
   const open = Math.min(Math.round(vh * 0.9), vh - topInset - 10);
   return {
     collapsed,

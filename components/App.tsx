@@ -2,7 +2,9 @@
 
 import dynamic from "next/dynamic";
 import {
-  ThumbsUp,
+  ChevronUp,
+  Bookmark,
+  BookmarkCheck,
   Clock,
   Repeat,
   ChevronRight,
@@ -23,7 +25,11 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AccountSheet from "./AccountSheet";
 import BottomSheet, { type SheetSnap } from "./BottomSheet";
+import PlacesSheet, { type PlacesIntent } from "./PlacesSheet";
+import SaveRouteSheet from "./SaveRouteSheet";
+import { RatingBadge } from "./Stars";
 import KindIcon, { KindBadge } from "./KindIcon";
 import MapStyleSheet from "./MapStyleSheet";
 import NavigationView from "./NavigationView";
@@ -44,7 +50,11 @@ import { KIND_COLOR } from "@/lib/kinds";
 import { isDriveTheme, MAP_THEMES, type MapTheme } from "@/lib/mapstyle";
 import { onBackButton, setStatusBar, shareImage } from "@/lib/native";
 import { newSeed, planRoute } from "@/lib/planner";
-import { placeKey, useLikes } from "@/lib/likes";
+import { useAccountText } from "@/lib/accountText";
+import { useAuth } from "@/lib/auth";
+import { ratingKey, useRatingSummaries } from "@/lib/ratings";
+import { forgetAccountPlaces, syncPlaces } from "@/lib/savedPlaces";
+import type { SavedRoute } from "@/lib/savedRoutes";
 import { regionConfig, regionFromCoord, regionFromLanguage } from "@/lib/region";
 import { isNight } from "@/lib/sun";
 import { mainHit } from "@/lib/traffic";
@@ -131,7 +141,16 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [navInsets, setNavInsets] = useState({ top: 140, bottom: 110 });
   const [sharing, setSharing] = useState(false);
+  // Overzicht: zoekpaneel inklappen zodra er een route staat.
+  const [searchCollapsed, setSearchCollapsed] = useState(false);
+  const [placesIntent, setPlacesIntent] = useState<PlacesIntent | null>(null);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [savedPlans, setSavedPlans] = useState<Set<string>>(new Set());
+  const auth = useAuth();
+  const at = useAccountText();
   const abortRef = useRef<AbortController | null>(null);
+  /** Was dit een nieuwe route (geen route ervoor)? Dan na het plannen de kaart vrijmaken. */
+  const freshPlan = useRef(false);
   const autoRun = useRef(false);
   const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
 
@@ -289,13 +308,21 @@ export default function App() {
 
   // Android-terugknop: eerst menu's sluiten, dan pas de app wegzetten.
   const overlayOpenRef = useRef(false);
-  overlayOpenRef.current = optionsOpen || mapStyleOpen;
+  overlayOpenRef.current = optionsOpen || mapStyleOpen || auth.sheet.open || placesIntent != null || saveOpen;
+  const closeOverlaysRef = useRef(() => undefined as void);
+  closeOverlaysRef.current = () => {
+    // Bovenste paneel eerst.
+    if (placesIntent) return setPlacesIntent(null);
+    if (saveOpen) return setSaveOpen(false);
+    if (auth.sheet.open) return auth.closeAccount();
+    setOptionsOpen(false);
+    setMapStyleOpen(false);
+  };
   useEffect(() => {
     let cleanup = () => undefined as void;
     void onBackButton(() => {
       if (overlayOpenRef.current) {
-        setOptionsOpen(false);
-        setMapStyleOpen(false);
+        closeOverlaysRef.current();
         return true;
       }
       return false;
@@ -320,7 +347,7 @@ export default function App() {
       setStage("fastest");
       setError(null);
       setSelected(null);
-      setSnap((s) => (s === "collapsed" ? "half" : s));
+      freshPlan.current = !plan;
       try {
         const p = await planRoute({
           start,
@@ -392,6 +419,40 @@ export default function App() {
     void run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, ready]);
+
+  /* ------------------------------------------------ Opgeslagen route openen */
+  const pendingOpen = useRef<{ keep: Set<string> } | null>(null);
+  const [openTick, setOpenTick] = useState(0);
+  const openSavedRoute = (r: SavedRoute) => {
+    const d = r.data;
+    auth.closeAccount();
+    abortRef.current?.abort();
+    setPlan(null);
+    setStatus("idle");
+    setSelected(null);
+    setRemoved(new Set());
+    setDepartTime(null);
+    setStyle(ROUTE_STYLES.includes(d.style) ? d.style : "highlights");
+    setCategories((d.categories ?? []).filter((c) => CATEGORIES.includes(c)));
+    setLoop(d.loop ?? null);
+    setSlots([
+      newSlot({ ...d.start }),
+      ...d.via.slice(0, MAX_VIA).map((v) => newSlot({ ...v })),
+      d.loop != null ? newSlot() : newSlot({ ...d.end }),
+    ]);
+    pendingOpen.current = { keep: new Set(d.keep.map((k) => k.id)) };
+    setOpenTick((n) => n + 1);
+    flash(at.route.opening);
+  };
+  useEffect(() => {
+    if (!openTick || !pendingOpen.current || !ready) return;
+    const { keep } = pendingOpen.current;
+    pendingOpen.current = null;
+    // Instellingen zijn al goedgezet: niet nog eens opnieuw laten rekenen.
+    lastKey.current = settingsKey;
+    void run({ removed: new Set(), keep: keep.size ? keep : undefined });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTick]);
 
   // Instellingen veranderd terwijl er een route staat? Opnieuw rekenen (met een korte pauze,
   // zodat een paar snelle klikken niet elk een eigen verzoek worden).
@@ -528,6 +589,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan]);
 
+  // Nieuwe route klaar: zoekpaneel inklappen en het blad laag, zodat je de route op de kaart ziet.
+  const prevStatus = useRef(status);
+  useEffect(() => {
+    const was = prevStatus.current;
+    prevStatus.current = status;
+    if (status === "done" && was === "loading" && freshPlan.current) {
+      freshPlan.current = false;
+      const typing = document.activeElement instanceof HTMLInputElement;
+      if (!typing) {
+        setSearchCollapsed(true);
+        setSnap("collapsed");
+      }
+    }
+    if (status === "idle") setSearchCollapsed(false);
+  }, [status]);
+
+  // Ingelogd: eigen plekken met het account gelijktrekken; uitgelogd: accountplekken weg van dit toestel.
+  const uid = auth.user?.id ?? null;
+  const hadUser = useRef(false);
+  useEffect(() => {
+    if (uid) {
+      hadUser.current = true;
+      void syncPlaces(uid);
+    } else if (hadUser.current) {
+      hadUser.current = false;
+      forgetAccountPlaces();
+    }
+  }, [uid]);
+
   /* ---------------------------------------------------------------- Links */
   const links = useMemo(() => {
     if (!plan) return null;
@@ -647,6 +737,12 @@ export default function App() {
 
   // Stops zonder adres: na het plannen alsnog opzoeken (rustig, één voor één).
   const planId = plan ? `${plan.route.distance}|${plan.stops.map((s) => s.id).join(",")}` : "";
+  const planSaved = savedPlans.has(planId);
+  /** Route bewaren: eerst inloggen als dat nog niet is gebeurd, daarna de naam kiezen. */
+  const saveCurrent = () => {
+    const go = () => setSaveOpen(true);
+    if (auth.requireAccount("saveRoute", go)) go();
+  };
   useEffect(() => {
     if (!plan) return;
     const missing = plan.stops.filter((s) => !s.custom && !s.details?.address).slice(0, 5);
@@ -675,8 +771,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planId]);
 
-  // Plekken waar je eerder een duimpje aan gaf (alleen op dit toestel).
-  const { liked } = useLikes();
+  // Sterren bij de stops (gemiddelde van alle gebruikers).
+  const stopKeys = useMemo(() => (plan?.stops ?? []).filter((s) => !s.custom).map((s) => ratingKey(s)), [plan]);
+  const summaryOf = useRatingSummaries(stopKeys);
 
   // Afstand vanaf de start voor elke stop ("na 23 km").
   const stopAlong = useMemo(() => {
@@ -835,8 +932,61 @@ export default function App() {
           </span>
         </div>
 
+        {jamVia && (
+          <p className="tnum mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-danger">
+            <TrafficIcon kind={jamVia.kind} size={13} className="shrink-0" />
+            <span className="truncate">{hitText(jamVia)}</span>
+          </p>
+        )}
+
+        <div className="mt-3.5 flex gap-2">
+          <button type="button" onClick={startNavigation} className={`${primaryBtn} min-w-0 flex-1`}>
+            <Navigation size={17} /> <span className="truncate">{t.plan.start}</span>
+          </button>
+          {auth.enabled && (
+            <button
+              type="button"
+              onClick={() => (planSaved ? auth.openAccount("account") : saveCurrent())}
+              aria-label={planSaved ? at.route.saved : at.route.save}
+              className={`flex h-[50px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 text-[14px] font-semibold transition active:scale-95 ${
+                planSaved
+                  ? "bg-accent-soft text-accent-strong dark:bg-accent/20 dark:text-accent-bright"
+                  : "bg-ink-100 text-ink-800 hover:bg-ink-200 dark:bg-ink-800 dark:text-ink-100 dark:hover:bg-ink-700"
+              }`}
+            >
+              {planSaved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
+              {planSaved ? at.route.saved : at.route.save}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={shareRoute}
+            disabled={sharing}
+            aria-label={t.plan.share}
+            title={t.plan.share}
+            className="grid h-[50px] w-[50px] shrink-0 place-items-center rounded-2xl bg-ink-100 text-ink-700 transition hover:bg-ink-200 active:scale-95 disabled:opacity-60 dark:bg-ink-800 dark:text-ink-200 dark:hover:bg-ink-700"
+          >
+            {sharing ? <Loader2 size={19} className="animate-spin" /> : <Share2 size={19} />}
+          </button>
+        </div>
+        {snap === "collapsed" && !landscape && (
+          <button
+            type="button"
+            onClick={() => setSnap("half")}
+            className="mt-2 flex h-8 w-full items-center justify-center gap-1 text-[13px] font-semibold text-ink-500 transition hover:text-ink-800 dark:text-ink-400 dark:hover:text-ink-100"
+          >
+            <ChevronUp size={15} />
+            {plan.stops.length ? at.overview.stops(plan.stops.length) : at.overview.showDetails}
+          </button>
+        )}
+      </div>
+    );
+
+    body = (
+      <div className="space-y-7">
+        <div>
         {/* Het verhaal van de route: waarom deze rit de moeite waard is. */}
-        <p className="mt-3 text-[15px] leading-[1.45] text-ink-800 dark:text-ink-100">{plan.story}</p>
+        <p className="text-[15px] leading-[1.45] text-ink-800 dark:text-ink-100">{plan.story}</p>
 
         {chips.length > 0 && (
           <ul className="no-scrollbar -mx-5 mt-3 flex gap-1.5 overflow-x-auto px-5">
@@ -879,21 +1029,6 @@ export default function App() {
           </div>
         )}
 
-        <div className="mt-4 flex gap-2">
-          <button type="button" onClick={startNavigation} className={`${primaryBtn} flex-1`}>
-            <Navigation size={17} /> {t.plan.start}
-          </button>
-          <button
-            type="button"
-            onClick={shareRoute}
-            disabled={sharing}
-            aria-label={t.plan.share}
-            title={t.plan.share}
-            className="grid h-[50px] w-[50px] shrink-0 place-items-center rounded-2xl bg-ink-100 text-ink-700 transition hover:bg-ink-200 active:scale-95 disabled:opacity-60 dark:bg-ink-800 dark:text-ink-200 dark:hover:bg-ink-700"
-          >
-            {sharing ? <Loader2 size={19} className="animate-spin" /> : <Share2 size={19} />}
-          </button>
-        </div>
         {/* De snelste route: altijd beschikbaar als vergelijking en om te volgen (niet bij een rondrit). */}
         {!plan.loop && (
         <button
@@ -911,11 +1046,7 @@ export default function App() {
           <ChevronRight size={17} className="text-ink-400" />
         </button>
         )}
-      </div>
-    );
-
-    body = (
-      <div className="space-y-7">
+        </div>
         {plan.notes.length > 0 && (
           <p className="flex gap-2.5 rounded-2xl bg-ink-50 px-4 py-3 text-[13px] leading-snug text-ink-600 ring-1 ring-inset ring-ink-100 dark:bg-ink-800 dark:text-ink-300 dark:ring-ink-700">
             <Info size={16} className="mt-px shrink-0 text-ink-400" />
@@ -950,7 +1081,10 @@ export default function App() {
                       <span className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-[15px] font-semibold">{s.name}</span>
-                          {liked(placeKey(s.name, s.coord)) && <ThumbsUp size={13} className="shrink-0 fill-accent text-accent" aria-label={t.place.liked} />}
+                          {!s.custom && (() => {
+                            const sum = summaryOf(ratingKey(s));
+                            return sum ? <RatingBadge avg={sum.avg} count={sum.count} locale={locale} size={11} /> : null;
+                          })()}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
                           <span className="tnum text-right text-[12px] leading-tight text-ink-400">
@@ -1111,7 +1245,7 @@ export default function App() {
     );
   }
 
-  const collapsedHeight = status === "done" ? 220 : status === "loading" ? 120 : 180;
+  const collapsedHeight = status === "done" ? (plan?.traffic && plan.traffic.via.some((h) => h.delay >= 60 || h.kind === "closure" || h.kind === "accident") ? 196 : 174) : status === "loading" ? 120 : 180;
   const fabBottom = sheetH + 14;
   const navigating = nav.active;
 
@@ -1191,6 +1325,15 @@ export default function App() {
             onRemoveAuto={skipStop}
             loop={loop}
             onLoop={setLoop}
+            collapsed={searchCollapsed && Boolean(plan)}
+            onExpand={() => {
+              setSearchCollapsed(false);
+              setSnap("collapsed");
+            }}
+            onCollapse={plan && status === "done" ? () => setSearchCollapsed(true) : undefined}
+            account={auth.enabled ? { name: auth.user?.name ?? null } : null}
+            onAccount={() => auth.openAccount("account")}
+            onManagePlaces={(intent) => setPlacesIntent(intent)}
           />
 
           <div
@@ -1229,8 +1372,16 @@ export default function App() {
 
       {toast && (
         <div
-          className="fade-up fixed inset-x-0 z-[60] mx-auto w-fit max-w-[90vw] rounded-2xl bg-ink-900 px-4 py-2.5 text-center text-[13px] font-medium text-white shadow-lg dark:bg-white dark:text-ink-900"
-          style={navigating ? { top: navInsets.top + 10 } : { bottom: fabBottom + 4 }}
+          className="fade-up pointer-events-none fixed inset-x-0 z-[60] mx-auto w-fit max-w-[90vw] rounded-2xl bg-ink-900 px-4 py-2.5 text-center text-[13px] font-medium text-white shadow-lg dark:bg-white dark:text-ink-900"
+          style={
+            navigating
+              ? { top: navInsets.top + 10 }
+              : auth.sheet.open || saveOpen || placesIntent != null || place != null
+                ? // Een paneel staat open (van onderen): melding bovenin.
+                  { top: "calc(var(--sat) + 14px)" }
+              : // Nooit over het zoekpaneel heen (als het blad helemaal open staat: onderaan).
+                { bottom: typeof window !== "undefined" && fabBottom + 4 > window.innerHeight - panelBottom - 64 ? "calc(var(--sab) + 24px)" : fabBottom + 4 }
+          }
           role="status"
         >
           {toast}
@@ -1261,11 +1412,34 @@ export default function App() {
       <PlaceSheet
         place={navigating ? null : place}
         onClose={closePlace}
+        onToast={flash}
         onAdd={addSight}
         onRemove={(p) => {
           setPlace(null);
           const st = plan?.stops.find((x) => x.id === p.id);
           if (st) removeStop(st);
+        }}
+      />
+      <AccountSheet
+        onOpenRoute={openSavedRoute}
+        onManagePlaces={() => setPlacesIntent({})}
+        onToast={flash}
+      />
+      <PlacesSheet
+        open={placesIntent != null}
+        intent={placesIntent}
+        onClose={() => setPlacesIntent(null)}
+        onToast={flash}
+        bias={userLocation ?? start?.coord}
+      />
+      <SaveRouteSheet
+        plan={plan}
+        open={saveOpen}
+        onClose={() => setSaveOpen(false)}
+        onSaved={() => {
+          setSaveOpen(false);
+          setSavedPlans((cur) => new Set(cur).add(planId));
+          flash(at.route.toast);
         }}
       />
       <OptionsSheet

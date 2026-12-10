@@ -1,12 +1,14 @@
 "use client";
 
-import { Accessibility, Clock, ExternalLink, Globe, Map as MapIcon, MapPin, Phone, Plus, ThumbsUp, Trash2, Umbrella, Utensils, X } from "lucide-react";
+import { Accessibility, Clock, ExternalLink, Globe, Map as MapIcon, MapPin, Phone, Plus, Trash2, Umbrella, Utensils, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { KindBadge } from "./KindIcon";
 import { formatHours } from "@/lib/describe";
 import { useI18n } from "@/lib/i18n";
 import { KIND_COLOR } from "@/lib/kinds";
-import { placeKey, useLikes } from "@/lib/likes";
+import { ratingKey, useRatingSummaries } from "@/lib/ratings";
+import RatingSection from "./RatingSection";
+import { RatingBadge } from "./Stars";
 import type { LngLat, StopDetails, StopKind } from "@/lib/types";
 
 export interface PlaceInfo {
@@ -29,9 +31,10 @@ interface Props {
   onClose: () => void;
   onRemove?: (p: PlaceInfo) => void;
   onAdd?: (p: PlaceInfo) => void;
+  onToast: (msg: string) => void;
 }
 
-export default function PlaceSheet({ place, onClose, onRemove, onAdd }: Props) {
+export default function PlaceSheet({ place, onClose, onRemove, onAdd, onToast }: Props) {
   const { t, locale } = useI18n();
   const [shown, setShown] = useState<PlaceInfo | null>(place);
   const [visible, setVisible] = useState(false);
@@ -67,7 +70,7 @@ export default function PlaceSheet({ place, onClose, onRemove, onAdd }: Props) {
           visible ? "translate-y-0" : "translate-y-full"
         }`}
       >
-        <Body key={shown.id} place={shown} t={t} locale={locale} onClose={onClose} onRemove={onRemove} onAdd={onAdd} />
+        <Body key={shown.id} place={shown} t={t} locale={locale} onClose={onClose} onRemove={onRemove} onAdd={onAdd} onToast={onToast} />
       </div>
     </div>
   );
@@ -82,11 +85,11 @@ function Body({
   onClose,
   onRemove,
   onAdd,
+  onToast,
 }: Omit<Props, "place"> & { place: PlaceInfo; t: T; locale: string }) {
   const d = place.details ?? {};
-  const { liked, toggle } = useLikes();
-  const key = placeKey(place.name, place.coord);
-  const isLiked = liked(key);
+  const key = ratingKey(place);
+  const summary = useRatingSummaries(place.custom ? [] : [key])(key);
   const isWiki = d.website && /wikipedia\.org/.test(d.website);
   const site = d.website && !isWiki ? d.website : undefined;
   const wiki = isWiki ? d.website : undefined;
@@ -142,6 +145,7 @@ function Body({
               <span style={{ color: KIND_COLOR[place.kind] }} className="font-medium">
                 {place.custom ? t.plan.yourStop : t.kinds[place.kind]}
               </span>
+              {summary && <RatingBadge avg={summary.avg} count={summary.count} locale={locale} />}
             </p>
           </div>
           <button
@@ -153,19 +157,7 @@ function Body({
             <X size={18} />
           </button>
         </div>
-        <div className="mt-3.5 flex flex-wrap gap-2 pb-3">
-          <button
-            type="button"
-            onClick={() => toggle(key)}
-            aria-pressed={isLiked}
-            aria-label={t.place.like}
-            title={isLiked ? t.place.liked : t.place.like}
-            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13.5px] font-semibold transition active:scale-[0.94] ${
-              isLiked ? "bg-accent text-white" : "bg-ink-100 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-            }`}
-          >
-            <ThumbsUp size={15} className={isLiked ? "fill-current" : ""} /> {isLiked ? t.place.liked : t.place.like}
-          </button>
+        <div className="mt-3.5 flex flex-wrap gap-2 pb-3 empty:hidden">
           {place.role === "stop" && onRemove && (
             <button
               type="button"
@@ -213,7 +205,7 @@ function Body({
           </section>
         )}
 
-        <p className="mt-4 text-[11.5px] text-ink-400">{t.place.likeHint}</p>
+        {!place.custom && <RatingSection place={{ key, name: place.name, kind: place.kind, coord: place.coord }} onToast={onToast} />}
       </div>
     </>
   );
