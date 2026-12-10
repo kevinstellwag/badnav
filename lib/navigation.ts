@@ -373,3 +373,62 @@ export function maneuverArrow(tracker: RouteTracker, stepIdx: number, before = 3
   pts.push(atDistance(line, tracker.acc, to).point);
   return pts.length >= 2 ? pts : null;
 }
+
+/* ------------------------------------------------------- Rotonde-afslag */
+
+const MOD_ANGLE: Record<string, number> = {
+  straight: 0,
+  "slight right": 45,
+  right: 90,
+  "sharp right": 135,
+  uturn: -180,
+  "sharp left": -135,
+  left: -90,
+  "slight left": -45,
+};
+
+/**
+ * Hoe de afslag van een rotonde ligt t.o.v. de rijrichting bij binnenkomst, in graden
+ * (0 = rechtdoor, +90 = rechts, −90 = links, −180 = keren). Gemeten op de routelijn zelf:
+ * we tellen alle bochten op tot de weg na de rotonde weer rechtuit loopt. Lukt dat niet,
+ * dan valt hij terug op de richting die OSRM opgeeft.
+ */
+export function roundaboutAngle(step: RouteStep, line: LngLat[]): number {
+  const fallback = MOD_ANGLE[step.modifier ?? "straight"] ?? 0;
+  const i0 = step.geomIndex;
+  if (!line || i0 < 1 || i0 >= line.length - 2) return fallback;
+  const signed = (a: number, b: number) => ((b - a + 540) % 360) - 180;
+
+  // Richting bij binnenkomst: over ~20 m vóór de rotonde.
+  let j = i0 - 1;
+  while (j > 0 && haversine(line[j], line[i0]) < 20) j--;
+  let prev = bearing(line[j], line[i0]);
+
+  // Langs de lijn: bochten optellen; stoppen zodra de laatste ~35 m vrijwel recht zijn.
+  let total = 0;
+  let travelled = 0;
+  const window: { d: number; turn: number; total: number }[] = [];
+  for (let k = i0; k < line.length - 1 && travelled < 450; k++) {
+    const seg = haversine(line[k], line[k + 1]);
+    if (seg < 0.5) continue;
+    const h = bearing(line[k], line[k + 1]);
+    const turn = signed(prev, h);
+    total += turn;
+    travelled += seg;
+    prev = h;
+    window.push({ d: travelled, turn, total });
+    while (window.length && travelled - window[0].d > 35) window.shift();
+    if (travelled > 25 && window.length >= 2) {
+      const bend = window.slice(1).reduce((n, w) => n + Math.abs(w.turn), 0);
+      if (bend < 12 && travelled - window[0].d >= 25) return clampAngle(window[0].total, fallback);
+    }
+  }
+  return clampAngle(total, fallback);
+}
+
+function clampAngle(a: number, fallback: number) {
+  if (!Number.isFinite(a)) return fallback;
+  // Meer dan een hele ronde kan niet; alles voorbij −200° is meten op een rare lijn.
+  if (a > 200 || a < -260) return fallback;
+  return Math.max(-180, Math.min(180, a));
+}
