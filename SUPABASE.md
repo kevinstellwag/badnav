@@ -1,4 +1,4 @@
-# Accounts instellen (Supabase) 
+# Accounts instellen (Supabase)
 
 ViaVia werkt zonder account. Met Supabase krijgen gebruikers erbij:
 
@@ -37,6 +37,10 @@ Het script regelt de beveiliging (Row Level Security):
 - Een gemelde reactie wordt direct afgeschermd voor anderen. De sterren tellen wel mee.
 
 De **Security Advisor** van Supabase meldt mogelijk dat `ratings_public` en `place_rating_summary` "security definer views" zijn. Dat is bewust zo: ze laten precies zien wat openbaar mag, en niets meer.
+
+### Updates van de database
+
+Komt er later een update-bestand bij in `supabase/` (bijvoorbeeld `update-2-plekken.sql`)? Draai het op dezelfde manier: plak het in een **New query** en klik **Run**. Heb je `schema.sql` pas na die update voor het eerst gedraaid, dan zit de update er al in. Opnieuw draaien kan geen kwaad.
 
 ## 3. Sleutels in Vercel zetten
 
