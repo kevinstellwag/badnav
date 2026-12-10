@@ -1,4 +1,4 @@
-# ViaVia  
+# ViaVia
 
 ViaVia plant de mooiste route naar je bestemming: langs water en groen, over rustige binnenwegen en, als je dat wilt, langs goed gekozen plekken onderweg zoals uitzichtpunten, cafés, restaurants, ponten en bezienswaardigheden. De snelste route staat er altijd naast als vergelijking en kun je met één tik volgen.
 
@@ -9,7 +9,8 @@ Gebouwd met Next.js (App Router), TypeScript, Tailwind CSS v4, MapLibre GL JS en
 | Kaart (eigen stijlen) | OpenFreeMap vector-tiles, met terugval op CARTO | `lib/mapstyle.ts`, `components/MapView.tsx` |
 | Zoeken + autocomplete | Nominatim, via eigen API-route (User-Agent, throttle, cache) | `app/api/geocode/route.ts` |
 | Routes | OSRM publieke server | `app/api/route/route.ts` |
-| Plekken en omgeving | Overpass API (3 mirrors) | `app/api/pois/route.ts` |
+| Plekken onderweg | Nominatim (met adres), Wikipedia, Overpass, en optioneel Geoapify | `app/api/pois/route.ts`, `lib/sources.ts` |
+| Omgeving (water, groen) | Overpass API (4 mirrors) | `app/api/pois/route.ts` |
 
 ## Functies
 
@@ -106,6 +107,25 @@ viavia/
 ├── postcss.config.mjs
 └── tsconfig.json
 ```
+
+## Accounts (optioneel)
+
+Inloggen (e-mail of Google), opgeslagen routes, eigen plekken (Thuis, Werk) op al je apparaten en sterren met reacties bij plekken draaien op Supabase. Zonder de Supabase-sleutels werkt de app gewoon, alleen zonder die functies. Alle stappen staan in **[SUPABASE.md](SUPABASE.md)**.
+
+## Waar de plekken vandaan komen
+
+De app vraagt plekken bij meerdere bronnen tegelijk op, elk met een eigen tijdslimiet, en voegt ze samen. Valt er één uit, dan werken de andere gewoon door.
+
+| Bron | Sleutel nodig? | Levert |
+| --- | --- | --- |
+| Nominatim (OpenStreetMap) | Nee | Cafés, restaurants, uitzichtpunten, kastelen, molens, musea, picknickplekken, met adres, openingstijden en website |
+| Wikipedia | Nee | Bekende plekken in de buurt ("Bekende plek") |
+| Overpass (OpenStreetMap) | Nee | Alles hierboven plus ponten, mooie wegen en de omgeving (water en groen). Weigert soms verkeer van cloudservers |
+| Geoapify | Ja, gratis (3.000 verzoeken per dag) | Snel en compleet, met adres. Wordt automatisch gebruikt als de sleutel er is |
+
+**Geoapify aanzetten (optioneel):** maak een gratis account op geoapify.com, maak een project aan en kopieer de API-sleutel. Zet hem in Vercel bij *Settings → Environment Variables* als `GEOAPIFY_KEY` en doe een nieuwe deploy.
+
+**Controleren welke bronnen werken:** open `https://jouw-site.vercel.app/api/pois?check=1`. Je ziet per bron "ok" of de reden waarom het mislukte.
 
 ## Zuinig met publieke servers
 
