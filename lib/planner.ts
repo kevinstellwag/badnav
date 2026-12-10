@@ -270,12 +270,13 @@ export async function planRoute(input: PlanInput): Promise<Plan> {
   const userStops: { stop: Stop; t: number }[] = via.map((v, i) => ({
     stop: {
       id: `custom-${i}-${v.coord[0].toFixed(4)},${v.coord[1].toFixed(4)}`,
-      kind: "custom",
+      kind: v.kind ?? "custom",
       name: v.label,
-      reason: v.sub ?? "",
+      reason: v.kind && v.kind !== "custom" ? "" : (v.sub ?? ""),
       coord: v.coord,
       custom: true,
       score: 10,
+      ...(v.details ? { details: v.details } : {}),
     },
     t: legEnds[i] ?? (i + 1) / (via.length + 1),
   }));

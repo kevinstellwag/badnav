@@ -17,6 +17,13 @@ export interface SavedRouteData {
   categories: Category[];
   /** Door ViaVia gekozen stops die je weer wilt zien. */
   keep: { id: string; name: string; kind: StopKind; coord: LngLat }[];
+  /**
+   * Alle tussenstops in rijvolgorde (je eigen en die van ViaVia), met soort en gegevens.
+   * Bij openen worden dit vaste tussenstops: de route komt precies zo terug.
+   */
+  stops?: Place[];
+  /** Toevalsgetal van de planner: zelfde keuzes onderweg bij opnieuw openen. */
+  seed?: number;
 }
 
 export interface SavedRoute {
@@ -45,6 +52,19 @@ export function routeDataFromPlan(plan: Plan): SavedRouteData {
     style: plan.style,
     categories: plan.categories,
     keep: plan.stops.filter((s) => !s.custom).map((s) => ({ id: s.id, name: s.name, kind: s.kind, coord: s.coord })),
+    stops: plan.stops.map((s) => {
+      const d = s.details ?? {};
+      const details = Object.fromEntries(
+        Object.entries({ osm: d.osm, address: d.address, openingHours: d.openingHours, website: d.website, phone: d.phone, cuisine: d.cuisine, terrace: d.terrace }).filter(([, v]) => v != null),
+      );
+      return {
+        label: s.name,
+        sub: s.custom && s.kind === "custom" ? s.reason || undefined : d.address,
+        coord: [+s.coord[0].toFixed(6), +s.coord[1].toFixed(6)] as LngLat,
+        kind: s.kind,
+        ...(Object.keys(details).length ? { details } : {}),
+      };
+    }),
   };
 }
 
@@ -56,7 +76,7 @@ export async function listRoutes(): Promise<SavedRoute[]> {
   return (data ?? []) as SavedRoute[];
 }
 
-export async function saveRoute(name: string, plan: Plan): Promise<SavedRoute> {
+export async function saveRoute(name: string, plan: Plan, seed?: number): Promise<SavedRoute> {
   const sb = supabase();
   if (!sb) throw new Error("disabled");
   const row = {
@@ -67,7 +87,7 @@ export async function saveRoute(name: string, plan: Plan): Promise<SavedRoute> {
     distance_m: Math.round(plan.route.distance),
     duration_s: Math.round(plan.route.duration),
     stop_count: plan.stops.length,
-    data: routeDataFromPlan(plan),
+    data: { ...routeDataFromPlan(plan), ...(seed != null ? { seed } : {}) },
   };
   const { data, error } = await sb.from("saved_routes").insert(row).select(COLS).single();
   if (error) throw error;

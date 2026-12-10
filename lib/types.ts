@@ -8,6 +8,9 @@ export interface Place {
   label: string;
   sub?: string;
   coord: LngLat;
+  /** Een echte plek (café, uitzichtpunt …) als tussenstop: soort en gegevens blijven bewaard. */
+  kind?: StopKind;
+  details?: StopDetails;
 }
 
 /**

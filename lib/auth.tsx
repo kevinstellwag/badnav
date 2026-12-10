@@ -11,7 +11,7 @@ import { NATIVE_AUTH_CALLBACK, errorCode, supabase, supabaseEnabled } from "./su
  * gewoon door.
  */
 
-export type AccountReason = "saveRoute" | "rate" | "report" | "places";
+export type AccountReason = "saveRoute" | "rate" | "report" | "places" | "favorite";
 export type AccountMode = "signin" | "signup" | "reset" | "newPassword" | "account";
 
 export interface AuthUser {
