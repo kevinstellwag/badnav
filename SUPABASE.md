@@ -40,7 +40,7 @@ De **Security Advisor** van Supabase meldt mogelijk dat `ratings_public` en `pla
 
 ### Updates van de database
 
-Komt er later een update-bestand bij in `supabase/` (bijvoorbeeld `update-2-plekken.sql`)? Draai het op dezelfde manier: plak het in een **New query** en klik **Run**. Heb je `schema.sql` pas na die update voor het eerst gedraaid, dan zit de update er al in. Opnieuw draaien kan geen kwaad.
+Komt er later een update-bestand bij in `supabase/` (bijvoorbeeld `update-2-plekken.sql` of `update-3-delen.sql`)? Draai het op dezelfde manier: plak het in een **New query** en klik **Run**. Heb je `schema.sql` pas na die update voor het eerst gedraaid, dan zit de update er al in. Opnieuw draaien kan geen kwaad.
 
 ## 3. Sleutels in Vercel zetten
 
