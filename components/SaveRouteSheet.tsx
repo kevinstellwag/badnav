@@ -13,7 +13,9 @@ export default function SaveRouteSheet({
   open,
   onClose,
   onSaved,
+  seed,
 }: {
+  seed?: number;
   plan: Plan | null;
   open: boolean;
   onClose: () => void;
@@ -41,7 +43,7 @@ export default function SaveRouteSheet({
     setBusy(true);
     setError(null);
     try {
-      await saveRoute(name, plan);
+      await saveRoute(name, plan, seed);
       onSaved();
     } catch {
       setError(r.failed);

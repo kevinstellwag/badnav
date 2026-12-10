@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import {
+  Star,
   ChevronUp,
   Bookmark,
   BookmarkCheck,
@@ -42,7 +43,7 @@ import type { MapHandle } from "./MapView";
 import { useNavigation } from "@/hooks/useNavigation";
 import { appleMapsUrl, googleMapsUrl, stopsToWaypoints } from "@/lib/deeplinks";
 import { exploredKm, onExploredChange, recordPosition } from "@/lib/explore";
-import { atDistance, cumulative, nearestOnLine } from "@/lib/geo";
+import { atDistance, cumulative, haversine, nearestOnLine } from "@/lib/geo";
 import { highlightsOf } from "@/lib/highlights";
 import { DWELL_MIN } from "@/lib/hours";
 import { useI18n } from "@/lib/i18n";
@@ -54,6 +55,8 @@ import { useAccountText } from "@/lib/accountText";
 import { useAuth } from "@/lib/auth";
 import { ratingKey, useRatingSummaries } from "@/lib/ratings";
 import { forgetAccountPlaces, syncPlaces } from "@/lib/savedPlaces";
+import { loadFavorites } from "@/lib/community";
+import CommunitySheet, { type OpenPlace } from "./CommunitySheet";
 import type { SavedRoute } from "@/lib/savedRoutes";
 import { regionConfig, regionFromCoord, regionFromLanguage } from "@/lib/region";
 import { isNight } from "@/lib/sun";
@@ -81,6 +84,8 @@ const MapView = dynamic(() => import("./MapView"), {
 });
 
 type Status = "idle" | "loading" | "done" | "error";
+/** Hoeveel tussenstops een opgeslagen route maximaal terugzet. */
+const MAX_STOPS_OPEN = 10;
 type Theme = "light" | "dark";
 
 function load<T>(key: string, fallback: T): T {
@@ -145,6 +150,7 @@ export default function App() {
   const [searchCollapsed, setSearchCollapsed] = useState(false);
   const [placesIntent, setPlacesIntent] = useState<PlacesIntent | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [communityOpen, setCommunityOpen] = useState(false);
   const [savedPlans, setSavedPlans] = useState<Set<string>>(new Set());
   const auth = useAuth();
   const at = useAccountText();
@@ -308,13 +314,14 @@ export default function App() {
 
   // Android-terugknop: eerst menu's sluiten, dan pas de app wegzetten.
   const overlayOpenRef = useRef(false);
-  overlayOpenRef.current = optionsOpen || mapStyleOpen || auth.sheet.open || placesIntent != null || saveOpen;
+  overlayOpenRef.current = optionsOpen || mapStyleOpen || auth.sheet.open || placesIntent != null || saveOpen || communityOpen;
   const closeOverlaysRef = useRef(() => undefined as void);
   closeOverlaysRef.current = () => {
     // Bovenste paneel eerst.
     if (placesIntent) return setPlacesIntent(null);
     if (saveOpen) return setSaveOpen(false);
     if (auth.sheet.open) return auth.closeAccount();
+    if (communityOpen) return setCommunityOpen(false);
     setOptionsOpen(false);
     setMapStyleOpen(false);
   };
@@ -421,7 +428,8 @@ export default function App() {
   }, [loaded, ready]);
 
   /* ------------------------------------------------ Opgeslagen route openen */
-  const pendingOpen = useRef<{ keep: Set<string> } | null>(null);
+  /** Plannen zodra vertrek en bestemming bekend zijn (opgeslagen route openen, "Route hierheen"). */
+  const pendingOpen = useRef<{ keep: Set<string> | null } | null>(null);
   const [openTick, setOpenTick] = useState(0);
   const openSavedRoute = (r: SavedRoute) => {
     const d = r.data;
@@ -435,12 +443,16 @@ export default function App() {
     setStyle(ROUTE_STYLES.includes(d.style) ? d.style : "highlights");
     setCategories((d.categories ?? []).filter((c) => CATEGORIES.includes(c)));
     setLoop(d.loop ?? null);
+    // Nieuwe opslag: alle tussenstops staan erin en worden vaste stops (precies dezelfde route).
+    // Oudere opslag: je eigen stops + ViaVia's keuzes opnieuw laten vinden.
+    const mids = d.stops?.length ? d.stops : d.via;
     setSlots([
       newSlot({ ...d.start }),
-      ...d.via.slice(0, MAX_VIA).map((v) => newSlot({ ...v })),
+      ...mids.slice(0, MAX_STOPS_OPEN).map((v) => newSlot({ ...v })),
       d.loop != null ? newSlot() : newSlot({ ...d.end }),
     ]);
-    pendingOpen.current = { keep: new Set(d.keep.map((k) => k.id)) };
+    pendingOpen.current = { keep: d.stops?.length ? new Set() : new Set(d.keep.map((k) => k.id)) };
+    if (d.seed != null) seedRef.current = d.seed;
     setOpenTick((n) => n + 1);
     flash(at.route.opening);
   };
@@ -450,9 +462,10 @@ export default function App() {
     pendingOpen.current = null;
     // Instellingen zijn al goedgezet: niet nog eens opnieuw laten rekenen.
     lastKey.current = settingsKey;
-    void run({ removed: new Set(), keep: keep.size ? keep : undefined });
+    // Altijd een (eventueel lege) vaste set: dan voegt ViaVia geen nieuwe stops toe.
+    void run({ removed: new Set(), keep: keep ?? undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openTick]);
+  }, [openTick, ready]);
 
   // Instellingen veranderd terwijl er een route staat? Opnieuw rekenen (met een korte pauze,
   // zodat een paar snelle klikken niet elk een eigen verzoek worden).
@@ -538,9 +551,55 @@ export default function App() {
         }
       }
       const slot = newSlot();
-      slot.place = { label: p.name, sub: p.details?.address, coord: p.coord };
+      // Soort en gegevens meenemen: dan blijft het een echte plek (icoon, sterren, openingstijden).
+      slot.place = { label: p.name, sub: p.details?.address, coord: p.coord, ...(p.kind !== "custom" ? { kind: p.kind, details: p.details } : {}) };
       return [...clean.slice(0, i), slot, ...clean.slice(i)];
     });
+  };
+
+  /* ------------------------------------------- Plekken van de kaart en uit Plekken */
+  /** Gegevens van een plek ophalen (adres, openingstijden, OSM-object) en in het venster zetten. */
+  const fillDetails = (id: string, q: URLSearchParams) => {
+    fetch(`/api/place?${q}`)
+      .then((r) => r.json())
+      .then((j: { found?: boolean; details?: PlaceInfo["details"] }) =>
+        setPlace((cur) => (cur && cur.id === id ? { ...cur, loading: false, details: j.found && j.details ? { ...cur.details, ...j.details } : cur.details } : cur)),
+      )
+      .catch(() => setPlace((cur) => (cur && cur.id === id ? { ...cur, loading: false } : cur)));
+  };
+  const openPoi = useCallback(
+    (p: { name: string; kind: PlaceInfo["kind"]; coord: LngLat }) => {
+      const id = `poi-${p.name}-${p.coord[0].toFixed(5)},${p.coord[1].toFixed(5)}`;
+      setPlace({ id, kind: p.kind, name: p.name, coord: p.coord, role: "poi", loading: true });
+      fillDetails(id, new URLSearchParams({ lat: String(p.coord[1]), lon: String(p.coord[0]), name: p.name }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const openCommunityPlace = (p: OpenPlace) => {
+    const id = `c-${p.key}`;
+    mapRef.current?.flyTo(p.coord, 15);
+    const osm = p.key.startsWith("osm:") ? p.key.slice(4) : null;
+    // Vaste sleutel: zo horen alle beoordelingen bij deze plek, ook als de details iets anders opleveren.
+    setPlace({ id, kind: p.kind, name: p.name, coord: p.coord, role: "poi", placeKey: p.key, loading: true, details: { ...(p.address ? { address: p.address } : {}), ...(osm ? { osm } : {}) } });
+    fillDetails(id, osm ? new URLSearchParams({ osm }) : new URLSearchParams({ lat: String(p.coord[1]), lon: String(p.coord[0]), name: p.name }));
+  };
+  /** "Route hierheen": deze plek wordt de bestemming; vertrek blijft (of je locatie). */
+  const routeTo = (p: PlaceInfo) => {
+    setPlace(null);
+    setCommunityOpen(false);
+    abortRef.current?.abort();
+    setPlan(null);
+    setStatus("idle");
+    setSelected(null);
+    setRemoved(new Set());
+    setLoop(null);
+    const dest = newSlot({ label: p.name, sub: p.details?.address, coord: p.coord });
+    setSlots((cur) => [cur[0], dest]);
+    pendingOpen.current = { keep: null };
+    setOpenTick((n) => n + 1);
+    if (!start) locate();
+    flash(at.place.planning(p.name));
   };
 
   /** Een automatisch gekozen stop overslaan: opnieuw plannen zonder die plek. */
@@ -612,9 +671,11 @@ export default function App() {
     if (uid) {
       hadUser.current = true;
       void syncPlaces(uid);
+      void loadFavorites(uid);
     } else if (hadUser.current) {
       hadUser.current = false;
       forgetAccountPlaces();
+      void loadFavorites(null);
     }
   }, [uid]);
 
@@ -772,7 +833,7 @@ export default function App() {
   }, [planId]);
 
   // Sterren bij de stops (gemiddelde van alle gebruikers).
-  const stopKeys = useMemo(() => (plan?.stops ?? []).filter((s) => !s.custom).map((s) => ratingKey(s)), [plan]);
+  const stopKeys = useMemo(() => (plan?.stops ?? []).filter((s) => s.kind !== "custom").map((s) => ratingKey(s)), [plan]);
   const summaryOf = useRatingSummaries(stopKeys);
 
   // Afstand vanaf de start voor elke stop ("na 23 km").
@@ -1081,7 +1142,7 @@ export default function App() {
                       <span className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-[15px] font-semibold">{s.name}</span>
-                          {!s.custom && (() => {
+                          {s.kind !== "custom" && (() => {
                             const sum = summaryOf(ratingKey(s));
                             return sum ? <RatingBadge avg={sum.avg} count={sum.count} locale={locale} size={11} /> : null;
                           })()}
@@ -1106,7 +1167,9 @@ export default function App() {
                         </span>
                       </span>
                       <span className="block truncate text-[13px] leading-snug text-ink-500 dark:text-ink-400">
-                        {s.custom ? [t.plan.yourStop, s.reason].filter(Boolean).join(" · ") : `${t.kinds[s.kind]}${s.reason ? ` · ${s.reason.split(" · ")[0]}` : ""}`}
+                        {s.custom && s.kind !== "custom"
+                          ? `${t.kinds[s.kind]} · ${t.plan.yourStop}`
+                          : s.custom ? [t.plan.yourStop, s.reason].filter(Boolean).join(" · ") : `${t.kinds[s.kind]}${s.reason ? ` · ${s.reason.split(" · ")[0]}` : ""}`}
                       </span>
                       {!s.custom && s.details?.address && (
                         <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-ink-600 dark:text-ink-300">
@@ -1265,6 +1328,7 @@ export default function App() {
         selectedId={selected}
         onSelectStop={selectStop}
         onSelectSight={selectSight}
+        onSelectPoi={openPoi}
         padding={landscape ? { top: 28, bottom: 20, left: colRight } : { top: panelBottom + 28, bottom: sheetH }}
         labels={mapLabels}
         onUserPan={() => nav.setFollowing(false)}
@@ -1376,7 +1440,7 @@ export default function App() {
           style={
             navigating
               ? { top: navInsets.top + 10 }
-              : auth.sheet.open || saveOpen || placesIntent != null || place != null
+              : auth.sheet.open || saveOpen || placesIntent != null || place != null || communityOpen
                 ? // Een paneel staat open (van onderen): melding bovenin.
                   { top: "calc(var(--sat) + 14px)" }
               : // Nooit over het zoekpaneel heen (als het blad helemaal open staat: onderaan).
@@ -1392,10 +1456,24 @@ export default function App() {
       {mapTheme === "satellite" && (
         <p
           className="pointer-events-none fixed left-3 z-10 rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] font-medium text-white/90 ls:left-[calc(var(--sal)+var(--col)+24px)]"
-          style={navigating ? { top: navInsets.top + 6 } : { bottom: landscape ? 12 : fabBottom }}
+          style={navigating ? { top: navInsets.top + 6 } : { bottom: landscape ? 12 : fabBottom + (auth.enabled ? 52 : 0) }}
         >
           © Esri, Maxar, Earthstar Geographics
         </p>
+      )}
+
+      {/* Plekken: best beoordeeld, nieuwste reacties en je bewaarde plekken. */}
+      {auth.enabled && !navigating && (
+        <button
+          type="button"
+          onClick={() => setCommunityOpen(true)}
+          className={`fixed left-3 z-10 flex h-11 items-center gap-2 rounded-full bg-white pl-3.5 pr-4 text-[14px] font-semibold text-ink-800 shadow-[0_6px_20px_-8px_rgba(16,24,20,0.45)] ring-1 ring-black/5 transition-[bottom,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 dark:bg-ink-850 dark:text-ink-100 dark:ring-white/10 ls:left-[calc(var(--sal)+var(--col)+24px)] ${
+            snap === "open" && !landscape ? "pointer-events-none opacity-0" : "opacity-100"
+          }`}
+          style={{ bottom: landscape ? "calc(var(--sab) + 14px)" : fabBottom }}
+        >
+          <Star size={17} className="fill-[#e5a100] text-[#e5a100]" /> {at.community.button}
+        </button>
       )}
 
       {mapTheme === "explore" && exploreEmpty && !navigating && (
@@ -1423,7 +1501,9 @@ export default function App() {
         place={navigating ? null : place}
         onClose={closePlace}
         onToast={flash}
-        onAdd={addSight}
+        // Staat de plek al in je route, dan geen "Als stop toevoegen".
+        onAdd={plan && !(place && place.role !== "stop" && plan.stops.some((s) => haversine(s.coord, place.coord) < 80)) ? addSight : undefined}
+        onRouteTo={routeTo}
         onRemove={(p) => {
           setPlace(null);
           const st = plan?.stops.find((x) => x.id === p.id);
@@ -1442,8 +1522,10 @@ export default function App() {
         onToast={flash}
         bias={userLocation ?? start?.coord}
       />
+      <CommunitySheet open={communityOpen} onClose={() => setCommunityOpen(false)} onOpen={openCommunityPlace} origin={userLocation ?? start?.coord} />
       <SaveRouteSheet
         plan={plan}
+        seed={seedRef.current}
         open={saveOpen}
         onClose={() => setSaveOpen(false)}
         onSaved={() => {

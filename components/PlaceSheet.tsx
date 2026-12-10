@@ -1,6 +1,10 @@
 "use client";
 
-import { Accessibility, Clock, ExternalLink, Globe, Map as MapIcon, MapPin, Phone, Plus, Trash2, Umbrella, Utensils, X } from "lucide-react";
+import { Accessibility, Bookmark, BookmarkCheck, Clock, ExternalLink, Globe, Loader2, Map as MapIcon, MapPin, Navigation, Phone, Plus, Trash2, Umbrella, Utensils, X } from "lucide-react";
+import { useAccountText } from "@/lib/accountText";
+import { useAuth } from "@/lib/auth";
+import { addFavorite, removeFavorite, useFavorites } from "@/lib/community";
+import { supabaseEnabled } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import { KindBadge } from "./KindIcon";
 import { formatHours } from "@/lib/describe";
@@ -19,8 +23,12 @@ export interface PlaceInfo {
   details?: StopDetails;
   why?: string;
   facts?: string[];
-  /** "stop": staat in de route; "sight": onderweg, nog geen stop. */
-  role: "stop" | "sight";
+  /** "stop": staat in de route; "sight": onderweg, nog geen stop; "poi": aangetikt op de kaart of uit Plekken. */
+  role: "stop" | "sight" | "poi";
+  /** Gegevens worden nog opgehaald (plekken van de kaart). */
+  loading?: boolean;
+  /** Vaste sleutel voor beoordelingen (plekken uit het overzicht houden hun sleutel). */
+  placeKey?: string;
   custom?: boolean;
   arrival?: number;
   open?: { status: "open" | "closing" | "closed" | "unknown"; closesIn?: number; opensAt?: string };
@@ -32,9 +40,11 @@ interface Props {
   onRemove?: (p: PlaceInfo) => void;
   onAdd?: (p: PlaceInfo) => void;
   onToast: (msg: string) => void;
+  /** Route naar deze plek plannen. */
+  onRouteTo?: (p: PlaceInfo) => void;
 }
 
-export default function PlaceSheet({ place, onClose, onRemove, onAdd, onToast }: Props) {
+export default function PlaceSheet({ place, onClose, onRemove, onAdd, onToast, onRouteTo }: Props) {
   const { t, locale } = useI18n();
   const [shown, setShown] = useState<PlaceInfo | null>(place);
   const [visible, setVisible] = useState(false);
@@ -70,7 +80,7 @@ export default function PlaceSheet({ place, onClose, onRemove, onAdd, onToast }:
           visible ? "translate-y-0" : "translate-y-full"
         }`}
       >
-        <Body key={shown.id} place={shown} t={t} locale={locale} onClose={onClose} onRemove={onRemove} onAdd={onAdd} onToast={onToast} />
+        <Body key={shown.id} place={shown} t={t} locale={locale} onClose={onClose} onRemove={onRemove} onAdd={onAdd} onToast={onToast} onRouteTo={onRouteTo} />
       </div>
     </div>
   );
@@ -86,10 +96,37 @@ function Body({
   onRemove,
   onAdd,
   onToast,
+  onRouteTo,
 }: Omit<Props, "place"> & { place: PlaceInfo; t: T; locale: string }) {
   const d = place.details ?? {};
-  const key = ratingKey(place);
-  const summary = useRatingSummaries(place.custom ? [] : [key])(key);
+  const at = useAccountText();
+  const auth = useAuth();
+  const key = place.placeKey ?? ratingKey(place);
+  // Beoordelen kan bij elke echte plek (ook als je hem zelf als stop toevoegde); niet bij een los adres.
+  const rateable = place.kind !== "custom" && !place.loading;
+  const summary = useRatingSummaries(rateable ? [key] : [])(key);
+  const favs = useFavorites();
+  const isFav = favs.some((f) => f.place_key === key);
+  const [favBusy, setFavBusy] = useState(false);
+  const toggleFav = () => {
+    const go = async () => {
+      setFavBusy(true);
+      try {
+        if (favs.some((f) => f.place_key === key)) {
+          await removeFavorite(key);
+          onToast(at.place.removedToast(place.name));
+        } else {
+          await addFavorite({ key, name: place.name, kind: place.kind, coord: place.coord, address: place.details?.address });
+          onToast(at.place.savedToast(place.name));
+        }
+      } catch {
+        onToast(at.ratings.failed);
+      }
+      setFavBusy(false);
+    };
+    if (auth.requireAccount("favorite", () => void go())) void go();
+  };
+  const pill = "flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13.5px] font-semibold transition active:scale-[0.97]";
   const isWiki = d.website && /wikipedia\.org/.test(d.website);
   const site = d.website && !isWiki ? d.website : undefined;
   const wiki = isWiki ? d.website : undefined;
@@ -143,7 +180,7 @@ function Body({
             <h2 className="text-[19px] font-semibold leading-tight tracking-tight">{place.name}</h2>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13.5px] text-ink-500 dark:text-ink-400">
               <span style={{ color: KIND_COLOR[place.kind] }} className="font-medium">
-                {place.custom ? t.plan.yourStop : t.kinds[place.kind]}
+                {place.kind === "custom" ? t.plan.yourStop : t.kinds[place.kind]}
               </span>
               {summary && <RatingBadge avg={summary.avg} count={summary.count} locale={locale} />}
             </p>
@@ -158,6 +195,29 @@ function Body({
           </button>
         </div>
         <div className="mt-3.5 flex flex-wrap gap-2 pb-3 empty:hidden">
+          {place.role === "poi" && onRouteTo && (
+            <button type="button" onClick={() => onRouteTo(place)} className={`${pill} bg-accent text-white`}>
+              <Navigation size={15} /> {at.place.routeTo}
+            </button>
+          )}
+          {place.role === "poi" && onAdd && (
+            <button type="button" onClick={() => onAdd(place)} className={`${pill} bg-ink-100 text-ink-800 dark:bg-ink-700 dark:text-ink-100`}>
+              <Plus size={15} /> {t.place.add}
+            </button>
+          )}
+          {supabaseEnabled && place.kind !== "custom" && (
+            <button
+              type="button"
+              onClick={toggleFav}
+              disabled={favBusy || place.loading}
+              aria-pressed={isFav}
+              className={`${pill} disabled:opacity-60 ${
+                isFav ? "bg-accent-soft text-accent-strong dark:bg-accent/20 dark:text-accent-bright" : "bg-ink-100 text-ink-800 dark:bg-ink-700 dark:text-ink-100"
+              }`}
+            >
+              {isFav ? <BookmarkCheck size={15} /> : <Bookmark size={15} />} {isFav ? at.place.saved : at.place.save}
+            </button>
+          )}
           {place.role === "stop" && onRemove && (
             <button
               type="button"
@@ -205,7 +265,12 @@ function Body({
           </section>
         )}
 
-        {!place.custom && <RatingSection place={{ key, name: place.name, kind: place.kind, coord: place.coord }} onToast={onToast} />}
+        {place.loading && (
+          <p className="mt-4 flex items-center gap-2 text-[13px] text-ink-500 dark:text-ink-400">
+            <Loader2 size={15} className="animate-spin" /> {at.place.loading}
+          </p>
+        )}
+        {rateable && <RatingSection place={{ key, name: place.name, kind: place.kind, coord: place.coord }} onToast={onToast} />}
       </div>
     </>
   );

@@ -546,6 +546,11 @@ export function SavedRoutesList({ onOpen, onToast }: { onOpen: (r: SavedRoute) =
                       <span className="truncate">{r.end_label}</span>
                     </span>
                   )}
+                  {(r.data.stops?.length ?? 0) > 0 && (
+                    <span className="block truncate text-[12.5px] text-ink-600 dark:text-ink-300">
+                      via {r.data.stops!.map((x) => x.label).join(", ")}
+                    </span>
+                  )}
                   <span className="tnum block truncate text-[12px] text-ink-400">
                     {date(r.created_at)} · {t.plan.styles[r.style]?.label ?? r.style} · {dist(r.distance_m)} · {dur(r.duration_s)}
                   </span>

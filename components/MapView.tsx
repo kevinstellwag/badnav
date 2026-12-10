@@ -15,6 +15,7 @@ import type { Messages } from "@/lib/i18n";
 import Radar, { type RadarHandle } from "./Radar";
 import type { CarId } from "@/lib/cars";
 import { hasPattern, patternsInStyle, renderPattern } from "@/lib/patterns";
+import { ensurePoiImages, kindOfSubclass, POI_LAYERS, poiLayers } from "@/lib/poiLayer";
 import type { LngLat, Plan, RouteResult, RouteStep, Stop, TrafficEvent, TrafficHit, TrafficKind } from "@/lib/types";
 import { hitSegments } from "@/lib/traffic";
 import { vehicleSvg, type VehicleId } from "@/lib/vehicles";
@@ -71,6 +72,8 @@ interface Props {
   onSelectStop: (id: string) => void;
   /** Klik op een plek onderweg (stip op de kaart). */
   onSelectSight?: (id: string) => void;
+  /** Klik op een plek uit de kaart zelf (café, uitzichtpunt …), ook zonder route. */
+  onSelectPoi?: (p: { name: string; kind: Stop["kind"]; coord: LngLat; subclass?: string }) => void;
   /** Ruimte die de zoekpil (boven) en bottom sheet (onder) innemen. */
   padding: { top: number; bottom: number; left?: number };
   labels: {
@@ -181,7 +184,7 @@ const END_PIN = `<svg width="30" height="38" viewBox="0 0 30 38" aria-hidden="tr
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const MapView = forwardRef<MapHandle, Props>(function MapView(
-  { theme, mapTheme, vehicle, car, plan, points, start, end, userLocation, selectedId, onSelectStop, onSelectSight, padding, labels, nav, onUserPan },
+  { theme, mapTheme, vehicle, car, plan, points, start, end, userLocation, selectedId, onSelectStop, onSelectSight, onSelectPoi, padding, labels, nav, onUserPan },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -215,6 +218,8 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
   const labelsRef = useRef(labels);
   labelsRef.current = labels;
   const onUserPanRef = useRef(onUserPan);
+  const onSelectPoiRef = useRef(onSelectPoi);
+  onSelectPoiRef.current = onSelectPoi;
   themeRef.current = theme;
   planRef.current = plan;
   paddingRef.current = padding;
@@ -291,7 +296,11 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       syncTraffic();
       // Op luchtfoto's geen grijze blokken: daar zie je de echte daken al.
       if (map.getLayer("dsr-buildings")) map.setLayoutProperty("dsr-buildings", "visibility", mapThemeRef.current === "satellite" ? "none" : "visible");
+      for (const id of POI_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
       return;
+    }
+    for (const id of POI_LAYERS) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", isDriveTheme(mapThemeRef.current) ? "none" : "visible");
     }
     const rc = routeColors(mapThemeRef.current, themeRef.current === "dark");
     fastest?.setData(p && !p.loop && p.route !== p.fastest ? { type: "Feature", properties: {}, geometry: p.fastest.geometry } : EMPTY);
@@ -570,6 +579,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
         beforeId,
       );
     }
+    // Plekken uit de kaart zelf (cafés, uitzichtpunten …), aantikbaar. Bovenop, onder de markers.
+    if (vector && !map.getLayer("poi-big")) {
+      const look = mapThemeRef.current === "satellite" ? "photo" : dark || ["zombie", "space"].includes(mapThemeRef.current) ? "dark" : "light";
+      for (const l of poiLayers(vector, look, !navRef.current && !drive)) map.addLayer(l);
+      void ensurePoiImages(map);
+    }
     // De 3D-laag (auto, bomen, palen) terugzetten na een stijlwissel.
     if (driveRef.current && !map.getLayer("drive-3d")) {
       map.addLayer(driveRef.current.layer);
@@ -663,6 +678,20 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(
       if (e.originalEvent && navRef.current?.following) onUserPanRef.current();
     };
     map.on("dragstart", userMove);
+
+    // Plek op de kaart aangetikt: info tonen.
+    for (const id of POI_LAYERS) {
+      map.on("click", id, (e) => {
+        const f = e.features?.[0];
+        if (!f || f.geometry.type !== "Point") return;
+        const props = f.properties as { name?: string; subclass?: string };
+        if (!props.name) return;
+        const [lng, lat] = f.geometry.coordinates as [number, number];
+        onSelectPoiRef.current?.({ name: props.name, kind: kindOfSubclass(props.subclass), coord: [lng, lat], subclass: props.subclass });
+      });
+      map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
+      map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
+    }
     map.on("zoomstart", userMove);
 
     return () => {

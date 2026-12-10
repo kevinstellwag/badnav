@@ -286,9 +286,9 @@ export default function SearchPanel({
             <span className="h-3 w-3 rounded-full border-[2.5px] border-ink-500 bg-white dark:border-ink-300 dark:bg-ink-850" />
           ) : isEnd ? (
             <MapPin size={16} strokeWidth={2.6} className="text-danger" />
-          ) : slot.auto ? (
+          ) : slot.auto || (slot.place?.kind && slot.place.kind !== "custom") ? (
             <span className="-mx-[3px] rounded-full ring-2 ring-white dark:ring-ink-850">
-              <KindBadge kind={slot.auto.kind} size={20} />
+              <KindBadge kind={slot.auto?.kind ?? slot.place!.kind!} size={20} />
             </span>
           ) : (
             <span className="h-2.5 w-2.5 rounded-full bg-ink-400 ring-2 ring-white dark:ring-ink-850" />
