@@ -1,4 +1,4 @@
-# Accounts instellen (Supabase)
+# Accounts instellen (Supabase) 
 
 ViaVia werkt zonder account. Met Supabase krijgen gebruikers erbij:
 
